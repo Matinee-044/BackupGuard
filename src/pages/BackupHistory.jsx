@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Search,
   History,
@@ -8,229 +9,239 @@ import {
   Eye,
   X,
   CalendarDays,
+  RefreshCw,
+  Clock,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
+import { useLanguage } from '../i18n/language-context'
 
-const sourceOptions = [
-  'INET Server',
-  'HQ Server 1',
-  'HQ Server 2',
-  'Cloud Backup',
-]
+// Backend API
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL ||
+  'http://localhost:5000/api/backup'
+
 const resultOptions = ['Success', 'Warning', 'Failed', 'Running']
+function parseBackupTimestamp(value) {
+  if (!value) return null
 
-const sampleHistory = [
-  {
-    id: 'BG-20261201-001',
-    source: 'INET Server',
-    startedAt: '2026-12-01T23:30:15+07:00',
-    endedAt: '2026-12-01T23:32:50+07:00',
-    durationSeconds: 155,
-    totalFiles: 25,
-    successfulFiles: 25,
-    warningFiles: 0,
-    failedFiles: 0,
-    result: 'Success',
-    fileIssues: [],
-    errorMessage: '',
-  },
-  {
-    id: 'BG-20261201-002',
-    source: 'HQ Server 1',
-    startedAt: '2026-12-01T23:35:20+07:00',
-    endedAt: '2026-12-01T23:37:08+07:00',
-    durationSeconds: 108,
-    totalFiles: 18,
-    successfulFiles: 16,
-    warningFiles: 2,
-    failedFiles: 0,
-    result: 'Warning',
-    fileIssues: [
-      {
-        fileName: 'database-backup.zip',
-        status: 'Warning',
-        message: 'File checksum differs from the previous verification.',
-      },
-      {
-        fileName: 'logs/archive.tar',
-        status: 'Warning',
-        message: 'Last modified timestamp is older than expected.',
-      },
-    ],
-    errorMessage: '',
-  },
-  {
-    id: 'BG-20261201-003',
-    source: 'HQ Server 2',
-    startedAt: '2026-12-01T23:40:10+07:00',
-    endedAt: '2026-12-01T23:42:20+07:00',
-    durationSeconds: 130,
-    totalFiles: 20,
-    successfulFiles: 20,
-    warningFiles: 0,
-    failedFiles: 0,
-    result: 'Success',
-    fileIssues: [],
-    errorMessage: '',
-  },
-  {
-    id: 'BG-20261201-004',
-    source: 'Cloud Backup',
-    startedAt: '2026-12-01T23:50:45+07:00',
-    endedAt: '2026-12-01T23:53:57+07:00',
-    durationSeconds: 192,
-    totalFiles: 15,
-    successfulFiles: 13,
-    warningFiles: 2,
-    failedFiles: 0,
-    result: 'Warning',
-    fileIssues: [
-      {
-        fileName: 'monthly-report.xlsx',
-        status: 'Warning',
-        message: 'Cloud copy is older than the source file.',
-      },
-    ],
-    errorMessage: '',
-  },
-  {
-    id: 'BG-20261130-001',
-    source: 'INET Server',
-    startedAt: '2026-11-30T23:30:15+07:00',
-    endedAt: '2026-11-30T23:32:35+07:00',
-    durationSeconds: 140,
-    totalFiles: 24,
-    successfulFiles: 24,
-    warningFiles: 0,
-    failedFiles: 0,
-    result: 'Success',
-    fileIssues: [],
-    errorMessage: '',
-  },
-  {
-    id: 'BG-20261130-002',
-    source: 'HQ Server 1',
-    startedAt: '2026-11-30T22:10:00+07:00',
-    endedAt: '2026-11-30T22:10:35+07:00',
-    durationSeconds: 35,
-    totalFiles: 5,
-    successfulFiles: 2,
-    warningFiles: 0,
-    failedFiles: 3,
-    result: 'Failed',
-    fileIssues: [
-      {
-        fileName: 'finance-backup.bak',
-        status: 'Failed',
-        message: 'The file could not be opened for verification.',
-      },
-    ],
-    errorMessage: 'The scanner stopped after encountering unreadable files.',
-  },
-  {
-    id: 'BG-20261202-001',
-    source: 'Cloud Backup',
-    startedAt: '2026-12-02T13:40:00+07:00',
-    endedAt: null,
-    durationSeconds: null,
-    totalFiles: 8,
-    successfulFiles: 3,
-    warningFiles: 0,
-    failedFiles: 0,
-    result: 'Running',
-    fileIssues: [],
-    errorMessage: '',
-  },
-]
-
-function formatDateTime(value) {
-  if (!value) {
-    return '—'
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
   }
 
-  const date = new Date(value)
-
-  if (Number.isNaN(date.getTime())) {
-    return String(value)
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    // PostgreSQL timestamp/timestamp-without-time-zone may be serialized
+    // without an offset. In this application those values represent UTC.
+    const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+    const normalized = !hasTimezone && /^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}/.test(trimmed)
+      ? `${trimmed.replace(' ', 'T')}Z`
+      : trimmed
+    const parsed = new Date(normalized)
+    return Number.isNaN(parsed.getTime()) ? null : parsed
   }
 
-  return new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function formatBangkokDateTime(value, locale = 'en-GB', options = {}) {
+  const date = parseBackupTimestamp(value)
+  if (!date) return value ? String(value) : '—'
+
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: 'Asia/Bangkok',
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit',
     hour12: false,
+    ...options,
   }).format(date)
 }
 
-function formatDuration(seconds) {
-  if (!Number.isFinite(seconds)) {
-    return '—'
-  }
+function formatDateTime(value, formatDate) {
+  return formatBangkokDateTime(value, 'en-GB', {
+    second: '2-digit',
+  })
+}
 
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const remainingSeconds = seconds % 60
+function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined) return '—'
+
+  const value = Number(seconds)
+
+  if (!Number.isFinite(value)) return '—'
+
+  const hours = Math.floor(value / 3600)
+  const minutes = Math.floor((value % 3600) / 60)
+  const remainingSeconds = value % 60
 
   return [hours, minutes, remainingSeconds]
     .map((part) => String(part).padStart(2, '0'))
     .join(':')
 }
 
-function getSearchableDate(value) {
-  if (!value) {
-    return ''
-  }
+function getSearchableDate(value, locale) {
+  if (!value) return ''
 
-  const date = new Date(value)
+  const date = parseBackupTimestamp(value)
 
-  if (Number.isNaN(date.getTime())) {
+  if (!date) {
     return String(value).toLowerCase()
   }
 
   return [
     String(value),
-    new Intl.DateTimeFormat('en-GB').format(date),
-    new Intl.DateTimeFormat('en-GB', {
+    new Intl.DateTimeFormat(locale, { timeZone: 'Asia/Bangkok' }).format(date),
+    new Intl.DateTimeFormat(locale, {
       day: '2-digit',
       month: 'short',
       year: 'numeric',
+      timeZone: 'Asia/Bangkok',
     }).format(date),
   ]
     .join(' ')
     .toLowerCase()
 }
 
+function normalizeRecord(item) {
+  return {
+    ...item,
+    id: item.id || `SCAN-${item.scanResultId}`,
+    sourceId: item.sourceId || '',
+    source: item.source || item.sourceName || item.sourceId || 'Unknown',
+    totalFiles: Number(item.totalFiles || 0),
+    successfulFiles: Number(item.successfulFiles || 0),
+    warningFiles: Number(item.warningFiles || 0),
+    failedFiles: Number(item.failedFiles || 0),
+    durationSeconds:
+      item.durationSeconds === null || item.durationSeconds === undefined
+        ? null
+        : Number(item.durationSeconds),
+    result: item.result || 'Running',
+    errorMessage: item.errorMessage || '',
+    fileIssues: item.fileIssues || [],
+    files: item.files || [],
+  }
+}
+
 function BackupHistory() {
+  const { localizeTree, locale, formatDate, formatNumber } = useLanguage()
+  const [history, setHistory] = useState([])
+  const [registeredSources, setRegisteredSources] = useState([])
   const [search, setSearch] = useState('')
   const [sourceFilter, setSourceFilter] = useState('All Sources')
   const [resultFilter, setResultFilter] = useState('All Results')
+  const [currentPage, setCurrentPage] = useState(1)
+  const pageSize = 10
+
   const [selectedRecord, setSelectedRecord] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  const [scanFeedback, setScanFeedback] = useState(null)
+  const [scanResults, setScanResults] = useState([])
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [error, setError] = useState('')
+  const scanInProgress = useRef(false)
+
   const normalizedSearch = search.trim().toLowerCase()
 
+  // โหลดประวัติจาก PostgreSQL
+  const loadHistory = useCallback(async (isRefresh = false) => {
+    try {
+      if (isRefresh) {
+        setRefreshing(true)
+      } else {
+        setLoading(true)
+      }
+
+      setError('')
+
+      const [response, sourceResponse] = await Promise.all([
+        fetch(`${API_BASE}/history`),
+        fetch(`${API_BASE}/sources`),
+      ])
+
+      if (!response.ok) {
+        throw new Error(`HTTP Error ${response.status}`)
+      }
+
+      const result = await response.json()
+
+      if (!result.success) {
+        throw new Error(
+          result.message || 'Unable to retrieve backup history'
+        )
+      }
+
+      const records = Array.isArray(result.data)
+        ? result.data.map(normalizeRecord)
+        : []
+
+      setHistory(records)
+      if (sourceResponse.ok) {
+        const sourceResult = await sourceResponse.json()
+        if (sourceResult.success && Array.isArray(sourceResult.data)) {
+          setRegisteredSources(sourceResult.data)
+        }
+      }
+    } catch (err) {
+      console.error('Load Backup History Error:', err)
+      setError(err.message || 'Unable to connect to BackupGuard Backend')
+    } finally {
+      setLoading(false)
+      setRefreshing(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    loadHistory()
+  }, [loadHistory])
+
+  // แสดงประวัติจากทุก Source ที่มีบันทึก โดยเรียงใหม่ไปเก่า
+  const activeHistory = useMemo(() => history
+    .slice()
+    .sort((a, b) => {
+      const dateA = new Date(a.startedAt || 0).getTime() || 0
+      const dateB = new Date(b.startedAt || 0).getTime() || 0
+      return dateB - dateA
+    }), [history])
+
+  // ค้นหาและกรองประวัติ
   const filteredHistory = useMemo(() => {
-    return sampleHistory.filter((item) => {
+    return activeHistory.filter((item) => {
       const matchesSearch =
         !normalizedSearch ||
-        item.id.toLowerCase().includes(normalizedSearch) ||
-        item.source.toLowerCase().includes(normalizedSearch) ||
-        getSearchableDate(item.startedAt).includes(normalizedSearch) ||
-        getSearchableDate(item.endedAt).includes(normalizedSearch)
+        String(item.id).toLowerCase().includes(normalizedSearch) ||
+        String(item.source).toLowerCase().includes(normalizedSearch) ||
+        getSearchableDate(item.startedAt, locale).includes(normalizedSearch) ||
+        getSearchableDate(item.endedAt, locale).includes(normalizedSearch)
 
       const matchesSource =
-        sourceFilter === 'All Sources' || item.source === sourceFilter
+        sourceFilter === 'All Sources' ||
+        item.sourceId === sourceFilter
+
       const matchesResult =
-        resultFilter === 'All Results' || item.result === resultFilter
+        resultFilter === 'All Results' ||
+        item.result === resultFilter
 
       return matchesSearch && matchesSource && matchesResult
     })
-  }, [normalizedSearch, sourceFilter, resultFilter])
+  }, [activeHistory, normalizedSearch, sourceFilter, resultFilter, locale])
+
+  const totalPages = Math.max(1, Math.ceil(filteredHistory.length / pageSize))
+  const pageRecords = filteredHistory.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  )
 
   useEffect(() => {
-    if (!selectedRecord) {
-      return undefined
-    }
+    setCurrentPage(1)
+  }, [normalizedSearch, sourceFilter, resultFilter])
+
+  // ปิด Modal ด้วยปุ่ม Escape
+  useEffect(() => {
+    if (!selectedRecord) return undefined
 
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
@@ -239,29 +250,197 @@ function BackupHistory() {
     }
 
     window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+    }
   }, [selectedRecord])
 
-  const totalScans = sampleHistory.length
-  const successfulScans = sampleHistory.filter(
+  // สถิติจากข้อมูลจริง
+  const totalScans = activeHistory.length
+
+  const successfulScans = activeHistory.filter(
     (item) => item.result === 'Success'
   ).length
-  const warningScans = sampleHistory.filter(
-    (item) => item.result === 'Warning'
+
+  const failedScans = activeHistory.filter(
+    (item) => item.result === 'Failed'
   ).length
-  const totalFiles = sampleHistory.reduce(
+
+  const totalFiles = activeHistory.reduce(
     (sum, item) => sum + item.totalFiles,
     0
   )
+
+  // เปิดรายละเอียดจาก Backend
+  async function handleViewRecord(item) {
+    setSelectedRecord({
+      ...item,
+      files: [],
+    })
+
+    setDetailLoading(true)
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/history/${item.scanResultId}`
+      )
+
+      if (!response.ok) {
+        throw new Error(`HTTP Error ${response.status}`)
+      }
+
+      const result = await response.json()
+
+      if (!result.success) {
+        throw new Error(
+          result.message || 'Unable to retrieve scan details'
+        )
+      }
+
+      const detail = result.data
+
+      setSelectedRecord((current) => {
+        if (
+          !current ||
+          current.scanResultId !== item.scanResultId
+        ) {
+          return current
+        }
+
+        return {
+          ...current,
+          ...detail,
+          id: item.id,
+          source: item.source,
+          sourceId: item.sourceId,
+          files: detail.files || [],
+          totalFiles: Number(detail.totalFiles || 0),
+          totalSizeBytes: Number(detail.totalSizeBytes || 0),
+          errorMessage:
+            detail.errorMessage || item.errorMessage || '',
+        }
+      })
+    } catch (err) {
+      console.error('Load Scan Details Error:', err)
+
+      setSelectedRecord((current) => {
+        if (
+          !current ||
+          current.scanResultId !== item.scanResultId
+        ) {
+          return current
+        }
+
+        return {
+          ...current,
+          detailError: err.message,
+        }
+      })
+    } finally {
+      setDetailLoading(false)
+    }
+  }
+
+  async function handleScanNow() {
+    if (scanInProgress.current) {
+      return
+    }
+
+    scanInProgress.current = true
+    setScanning(true)
+    setScanFeedback(null)
+    setScanResults([])
+    let shouldReloadHistory = false
+
+    try {
+      const response = await fetch(`${API_BASE}/scan`, {
+        method: 'POST',
+      })
+      shouldReloadHistory = true
+
+      let result
+
+      try {
+        result = await response.json()
+      } catch {
+        throw new Error('Backup Scan API returned an invalid response.')
+      }
+
+      if (!response.ok || result?.success !== true) {
+        throw new Error(
+          result?.message || `HTTP Error ${response.status}`
+        )
+      }
+
+      if (
+        !Array.isArray(result.sources) ||
+        !result.sources.every(
+          (source) =>
+            source && typeof source.sourceId === 'string'
+        )
+      ) {
+        throw new Error(
+          'Backup Scan API did not return valid source results.'
+        )
+      }
+
+      const sourceResults = result.sources
+
+      setScanResults(sourceResults)
+
+      const failedSources = sourceResults.filter(
+        (source) =>
+          source.scanStatus !== 'Success' ||
+          ['UNAVAILABLE', 'NOT_CONFIGURED'].includes(source.status)
+      )
+      const feedbackType =
+        failedSources.length === 0 && result.scanStatus === 'Success'
+          ? 'success'
+          : failedSources.length === sourceResults.length
+            ? 'error'
+            : 'warning'
+      const feedbackMessage =
+        feedbackType === 'success'
+          ? 'Backup scan completed successfully.'
+          : feedbackType === 'error'
+            ? 'Backup scan completed, but all sources failed.'
+            : `Backup scan completed with issues: ${failedSources
+                .map((source) => source.sourceId)
+                .join(', ')}.`
+
+      setScanFeedback({
+        type: feedbackType,
+        message: feedbackMessage,
+      })
+    } catch (err) {
+      console.error('Backup Scan Error:', err)
+      setScanFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Unable to complete the backup scan.',
+      })
+    } finally {
+      if (shouldReloadHistory) {
+        await loadHistory(true)
+      }
+      scanInProgress.current = false
+      setScanning(false)
+    }
+  }
 
   function clearFilters() {
     setSearch('')
     setSourceFilter('All Sources')
     setResultFilter('All Results')
+    setCurrentPage(1)
   }
 
-  return (
+  return localizeTree(
     <div className="dashboard-content">
+      {/* Page Heading */}
       <div className="page-heading">
         <div>
           <h1>Backup History</h1>
@@ -272,18 +451,19 @@ function BackupHistory() {
 
         <div className="history-date-label">
           <CalendarDays size={16} />
-          <span>Scan Records</span>
+          <span>Live Scan Records</span>
         </div>
       </div>
 
+      {/* Statistics */}
       <section className="history-stats">
         <div className="history-stat-card">
           <div className="history-stat-icon blue">
             <History size={21} />
           </div>
           <div>
-            <span>Total Scans</span>
-            <strong>{totalScans}</strong>
+            <span>Total Records</span>
+            <strong>{formatNumber(totalScans)}</strong>
           </div>
         </div>
 
@@ -293,7 +473,7 @@ function BackupHistory() {
           </div>
           <div>
             <span>Successful</span>
-            <strong>{successfulScans}</strong>
+            <strong>{formatNumber(successfulScans)}</strong>
           </div>
         </div>
 
@@ -302,8 +482,8 @@ function BackupHistory() {
             <AlertTriangle size={21} />
           </div>
           <div>
-            <span>Warnings</span>
-            <strong>{warningScans}</strong>
+            <span>Failed</span>
+            <strong>{formatNumber(failedScans)}</strong>
           </div>
         </div>
 
@@ -313,23 +493,107 @@ function BackupHistory() {
           </div>
           <div>
             <span>Files Checked</span>
-            <strong>{totalFiles}</strong>
+            <strong>{formatNumber(totalFiles)}</strong>
           </div>
         </div>
       </section>
 
+      {/* History Table */}
       <section className="dashboard-panel">
         <div className="panel-heading">
           <div>
             <h2>Scan History Records</h2>
-            <p>History of backup verification across all sources.</p>
+            <p>
+              History of backup verification across registered backup sources.
+            </p>
           </div>
 
-          <span className="history-record-count">
-            {filteredHistory.length} Records
-          </span>
+          <div className="history-scan-actions">
+            <span className="history-record-count">
+              {formatNumber(filteredHistory.length)} Records
+            </span>
+
+            <button
+              type="button"
+              className="history-view-button"
+              onClick={() => loadHistory(true)}
+              disabled={refreshing || scanning}
+            >
+              <RefreshCw
+                size={15}
+                className={refreshing ? 'spin' : ''}
+              />
+              {refreshing ? 'Refreshing...' : 'Refresh'}
+            </button>
+
+            <button
+              type="button"
+              className="history-view-button history-scan-button"
+              onClick={handleScanNow}
+              disabled={scanning || refreshing}
+            >
+              <RefreshCw
+                size={15}
+                className={scanning ? 'spin' : ''}
+              />
+              {scanning ? 'Scanning...' : 'Scan Now'}
+            </button>
+          </div>
         </div>
 
+        {scanFeedback && (
+          <div
+            className={`history-scan-feedback ${scanFeedback.type}`}
+            role={scanFeedback.type === 'success' ? 'status' : 'alert'}
+          >
+            {scanFeedback.type === 'success' ? (
+              <CheckCircle2 size={17} />
+            ) : (
+              <AlertTriangle size={17} />
+            )}
+            <strong>{scanFeedback.message}</strong>
+          </div>
+        )}
+
+        {scanResults.length > 0 && (
+          <div className="history-scan-results" aria-live="polite">
+            {scanResults.map((source) => {
+              const status = source.scanStatus || source.status || 'Unknown'
+              const statusClass =
+                source.scanStatus === 'Success'
+                  ? 'success'
+                  : source.scanStatus === 'Failed' ||
+                      ['UNAVAILABLE', 'NOT_CONFIGURED'].includes(
+                        source.status
+                      )
+                    ? 'failed'
+                    : 'running'
+
+              return (
+                <div
+                  className="history-scan-result"
+                  key={source.sourceId}
+                >
+                  <div className="history-scan-result-heading">
+                    <strong>{source.sourceId}</strong>
+                    <span className={`history-status ${statusClass}`}>
+                      <span />
+                      {status}
+                    </span>
+                  </div>
+                  <p>{source.sourceName || source.sourceId}</p>
+                  {(source.errorMessage || source.message) && (
+                    <p className="history-scan-result-error">
+                      {source.errorMessage || source.message}
+                    </p>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* Search and Filters */}
         <div className="history-toolbar">
           <div className="history-search">
             <Search size={17} />
@@ -348,8 +612,10 @@ function BackupHistory() {
             onChange={(event) => setSourceFilter(event.target.value)}
           >
             <option>All Sources</option>
-            {sourceOptions.map((source) => (
-              <option key={source}>{source}</option>
+            {registeredSources.map((source) => (
+              <option key={source.sourceCode || source.sourceId} value={source.sourceCode || source.sourceId}>
+                {source.sourceName || source.name || source.sourceCode || source.sourceId}
+              </option>
             ))}
           </select>
 
@@ -373,91 +639,132 @@ function BackupHistory() {
           </button>
         </div>
 
-        <div className="table-wrapper">
-          <table className="backup-table history-table">
-            <thead>
-              <tr>
-                <th>SCAN ID</th>
-                <th>SOURCE</th>
-                <th>START TIME</th>
-                <th>END TIME</th>
-                <th>DURATION</th>
-                <th>TOTAL FILES</th>
-                <th>PROBLEM FILES</th>
-                <th>RESULT</th>
-                <th>ACTION</th>
-              </tr>
-            </thead>
+        {/* Loading */}
+        {loading && (
+          <div className="history-empty">
+            <RefreshCw size={25} className="spin" />
+            <strong>Loading Backup History...</strong>
+            <p>Connecting to PostgreSQL database.</p>
+          </div>
+        )}
 
-            <tbody>
-              {filteredHistory.length > 0 ? (
-                filteredHistory.map((item) => (
-                  <tr key={item.id}>
-                    <td className="history-id">{item.id}</td>
-                    <td>{item.source}</td>
-                    <td>{formatDateTime(item.startedAt)}</td>
-                    <td>{formatDateTime(item.endedAt)}</td>
-                    <td>{formatDuration(item.durationSeconds)}</td>
-                    <td>{item.totalFiles}</td>
-                    <td>{item.warningFiles + item.failedFiles}</td>
-                    <td>
-                      <span
-                        className={`history-status ${item.result.toLowerCase()}`}
-                      >
+        {/* Error */}
+        {!loading && error && (
+          <div className="history-note">
+            <AlertTriangle size={18} />
+            <div>
+              <strong>Unable to Load Backup History</strong>
+              <p>{error}</p>
+              <button
+                type="button"
+                className="history-view-button"
+                onClick={() => loadHistory(true)}
+              >
+                <RefreshCw size={15} />
+                Try Again
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Table */}
+        {!loading && !error && (
+          <>
+            <div className="history-card-list">
+              {pageRecords.length > 0 ? (
+                pageRecords.map((item) => (
+                  <article className="history-record-card" key={item.scanResultId || item.id}>
+                    <div className="history-record-top">
+                      <div className="history-record-identity">
+                        <span className="history-record-label">SCAN ID</span>
+                        <strong className="history-id">{item.id}</strong>
+                        <span className="history-record-source">{item.source}</span>
+                      </div>
+                      <span className={`history-status ${String(item.result).toLowerCase()}`}>
                         <span />
                         {item.result}
                       </span>
-                    </td>
-                    <td>
+                    </div>
+
+                    <div className="history-record-metrics">
+                      <div>
+                        <span>START TIME</span>
+                        <strong>{formatDateTime(item.startedAt, formatDate)}</strong>
+                      </div>
+                      <div>
+                        <span>END TIME</span>
+                        <strong>{formatDateTime(item.endedAt, formatDate)}</strong>
+                      </div>
+                      <div>
+                        <span>DURATION</span>
+                        <strong>{formatDuration(item.durationSeconds)}</strong>
+                      </div>
+                      <div>
+                        <span>TOTAL FILES</span>
+                        <strong>{formatNumber(item.totalFiles)}</strong>
+                      </div>
+                      <div>
+                        <span>PROBLEM FILES</span>
+                        <strong>{formatNumber(item.warningFiles + item.failedFiles)}</strong>
+                      </div>
+                    </div>
+
+                    <div className="history-record-actions">
                       <button
                         type="button"
                         className="history-view-button"
-                        onClick={() => setSelectedRecord(item)}
+                        onClick={() => handleViewRecord(item)}
                       >
                         <Eye size={15} />
-                        View
+                        View Details
                       </button>
-                    </td>
-                  </tr>
+                    </div>
+                  </article>
                 ))
               ) : (
-                <tr>
-                  <td colSpan="9">
-                    <div className="history-empty">
-                      <History size={28} />
-                      <strong>No history found</strong>
-                      <p>
-                        No sample records match this search and filter
-                        combination.
-                      </p>
-                    </div>
-                  </td>
-                </tr>
+                <div className="history-empty">
+                  <History size={28} />
+                  <strong>No history found</strong>
+                  <p>No records match this search and filter combination.</p>
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
+            </div>
 
-        <div className="history-footer">
-          <span>
-            Showing {filteredHistory.length} of {totalScans} sample records
-          </span>
-          <span>Sample data only — not real scan history</span>
-        </div>
+            <div className="history-pagination">
+              <span>
+                Showing {filteredHistory.length === 0 ? 0 : (currentPage - 1) * pageSize + 1}
+                {'–'}{Math.min(currentPage * pageSize, filteredHistory.length)} of {formatNumber(filteredHistory.length)} records
+              </span>
+              <div className="history-pagination-controls">
+                <button
+                  type="button"
+                  className="history-view-button"
+                  onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                  disabled={currentPage <= 1}
+                >
+                  <ChevronLeft size={15} /> Previous
+                </button>
+                <span>Page {currentPage} of {totalPages}</span>
+                <button
+                  type="button"
+                  className="history-view-button"
+                  onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                  disabled={currentPage >= totalPages}
+                >
+                  Next <ChevronRight size={15} />
+                </button>
+              </div>
+            </div>
+
+            <div className="history-footer">
+              <span>Newest scans are shown first.</span>
+              <span>Connected to PostgreSQL Database</span>
+            </div>
+          </>
+        )}
       </section>
 
-      <div className="history-note">
-        <AlertTriangle size={18} />
-        <div>
-          <strong>Backend History API Not Available — Sample Data</strong>
-          <p>
-            The Backend currently provides backup-source status only; it does
-            not provide scan history. These records are sample UI data, not
-            real scans. History fields are structured for future API records.
-          </p>
-        </div>
-      </div>
-
+      {/* Detail Modal */}
       {selectedRecord && (
         <div
           className="history-modal-overlay"
@@ -488,98 +795,143 @@ function BackupHistory() {
               </button>
             </div>
 
-            <div className="history-detail-grid">
-              <div>
-                <span>Scan ID</span>
-                <strong>{selectedRecord.id}</strong>
+            {detailLoading ? (
+              <div className="history-empty">
+                <RefreshCw size={25} className="spin" />
+                <strong>Loading Scan Details...</strong>
               </div>
-              <div>
-                <span>Source</span>
-                <strong>{selectedRecord.source}</strong>
-              </div>
-              <div>
-                <span>Start Time</span>
-                <strong>{formatDateTime(selectedRecord.startedAt)}</strong>
-              </div>
-              <div>
-                <span>End Time</span>
-                <strong>{formatDateTime(selectedRecord.endedAt)}</strong>
-              </div>
-              <div>
-                <span>Duration</span>
-                <strong>{formatDuration(selectedRecord.durationSeconds)}</strong>
-              </div>
-              <div>
-                <span>Total Files</span>
-                <strong>{selectedRecord.totalFiles}</strong>
-              </div>
-              <div>
-                <span>Successful Files</span>
-                <strong className="history-passed">
-                  {selectedRecord.successfulFiles}
-                </strong>
-              </div>
-              <div>
-                <span>Warning Files</span>
-                <strong className="history-warning-count">
-                  {selectedRecord.warningFiles}
-                </strong>
-              </div>
-              <div>
-                <span>Failed Files</span>
-                <strong className="history-issues">
-                  {selectedRecord.failedFiles}
-                </strong>
-              </div>
-            </div>
-
-            <div className="history-modal-result">
-              <span>Scan Result</span>
-              <span
-                className={`history-status ${selectedRecord.result.toLowerCase()}`}
-              >
-                <span />
-                {selectedRecord.result}
-              </span>
-            </div>
-
-            {selectedRecord.fileIssues.length > 0 ? (
-              <div className="history-issue-list">
-                <h3>File Issues</h3>
-                {selectedRecord.fileIssues.map((issue, index) => (
-                  <div
-                    className="history-issue-item"
-                    key={`${issue.fileName}-${index}`}
-                  >
-                    <strong>{issue.fileName}</strong>
-                    <span className={`history-status ${issue.status.toLowerCase()}`}>
-                      <span />
-                      {issue.status}
-                    </span>
-                    <p>{issue.message}</p>
+            ) : (
+              <>
+                <div className="history-detail-grid">
+                  <div>
+                    <span>Scan ID</span>
+                    <strong>{selectedRecord.id}</strong>
                   </div>
-                ))}
-              </div>
-            ) : selectedRecord.errorMessage ? null : (
-              <p className="history-no-details">
-                No additional scan details are available for this record.
-              </p>
-            )}
 
-            {selectedRecord.errorMessage && (
-              <div className="history-error-message">
-                <strong>Error Message</strong>
-                <p>{selectedRecord.errorMessage}</p>
-              </div>
-            )}
+                  <div>
+                    <span>Source</span>
+                    <strong>{selectedRecord.source}</strong>
+                  </div>
 
-            <button
-              type="button"
-              className="history-close-button"
-              onClick={() => setSelectedRecord(null)}
-            >
-              Close
-            </button>
+                  <div>
+                    <span>Start Time</span>
+                    <strong>
+                      {formatDateTime(selectedRecord.startedAt, formatDate)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>End Time</span>
+                    <strong>
+                      {formatDateTime(selectedRecord.endedAt, formatDate)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Duration</span>
+                    <strong>
+                      {formatDuration(selectedRecord.durationSeconds)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Total Files</span>
+                    <strong>{formatNumber(selectedRecord.totalFiles)}</strong>
+                  </div>
+
+                  <div>
+                    <span>Successful Files</span>
+                    <strong className="history-passed">
+                      {formatNumber(selectedRecord.successfulFiles)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Warning Files</span>
+                    <strong className="history-warning-count">
+                      {formatNumber(selectedRecord.warningFiles)}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Failed Files</span>
+                    <strong className="history-issues">
+                      {formatNumber(selectedRecord.failedFiles)}
+                    </strong>
+                  </div>
+                </div>
+
+                <div className="history-modal-result">
+                  <span>Scan Result</span>
+                  <span
+                    className={`history-status ${String(
+                      selectedRecord.result
+                    ).toLowerCase()}`}
+                  >
+                    <span />
+                    {selectedRecord.result}
+                  </span>
+                </div>
+
+                {/* Error Message */}
+                {selectedRecord.errorMessage && (
+                  <div className="history-error-message">
+                    <strong>Error Message</strong>
+                    <p>{selectedRecord.errorMessage}</p>
+                  </div>
+                )}
+
+                {/* Detail API Error */}
+                {selectedRecord.detailError && (
+                  <div className="history-error-message">
+                    <strong>Unable to Load Details</strong>
+                    <p>{selectedRecord.detailError}</p>
+                  </div>
+                )}
+
+                {/* Actual Files from Database */}
+                <div className="history-issue-list">
+                  <h3>
+                    Backup Files ({selectedRecord.files?.length || 0})
+                  </h3>
+
+                  {selectedRecord.files?.length > 0 ? (
+                    selectedRecord.files.map((file) => (
+                      <div
+                        className="history-issue-item"
+                        key={file.id}
+                      >
+                        <strong>{file.fileName}</strong>
+                        <p>
+                          Size: {(
+                            Number(file.sizeBytes || 0) /
+                            (1024 * 1024)
+                          ).toLocaleString(locale, {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}{' '}MB
+                        </p>
+                        <p>
+                          Modified: {formatDateTime(file.modifiedAt, formatDate)}
+                        </p>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="history-no-details">
+                      No backup files were recorded for this scan.
+                    </p>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="history-close-button"
+                  onClick={() => setSelectedRecord(null)}
+                >
+                  Close
+                </button>
+              </>
+            )}
           </section>
         </div>
       )}

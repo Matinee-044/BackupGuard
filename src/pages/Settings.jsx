@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   User,
   Bell,
@@ -9,7 +9,13 @@ import {
   Server,
   Info,
   Clock3,
+  Globe,
+  CalendarDays,
+  MonitorCog,
+  HardDrive,
+  Database,
 } from 'lucide-react'
+import { useLanguage } from '../i18n/language-context'
 
 const STORAGE_KEY_PREFIX = 'backupGuard.settings'
 
@@ -80,7 +86,21 @@ function loadSettings(account) {
 }
 
 export default function Settings({ account }) {
+  const { localizeTree, language, changeLanguage } = useLanguage()
   const [settings, setSettings] = useState(() => loadSettings(account))
+  const [general, setGeneral] = useState(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('backupGuard.generalSettings') || '{}')
+      return { dateFormat: saved.dateFormat || 'locale', compactMode: Boolean(saved.compactMode) }
+    } catch (error) {
+      console.error('Unable to load general settings.', error)
+      return { dateFormat: 'locale', compactMode: false }
+    }
+  })
+
+  useEffect(() => {
+    document.documentElement.dataset.density = general.compactMode ? 'compact' : 'comfortable'
+  }, [general.compactMode])
   const [feedback, setFeedback] = useState(null)
   const accountName = account?.fullName?.trim() || 'Not available'
   const username = account?.username?.trim() || 'Not available'
@@ -129,13 +149,14 @@ export default function Settings({ account }) {
         getStorageKey(account?.username),
         JSON.stringify(savedSettings)
       )
+      window.localStorage.setItem('backupGuard.generalSettings', JSON.stringify(general))
       setSettings({
         ...savedSettings,
         storageError: '',
       })
       setFeedback({
         type: 'success',
-        message: 'Settings saved in this browser only.',
+        message: 'Settings saved in this browser only. Language and display preferences are applied locally.',
       })
     } catch (error) {
       console.error('Unable to save account settings.', error)
@@ -154,7 +175,7 @@ export default function Settings({ account }) {
     })
   }
 
-  return (
+  return localizeTree(
     <div className="settings-page">
       <div className="settings-heading">
         <div>
@@ -195,6 +216,62 @@ export default function Settings({ account }) {
         onSubmit={handleSave}
       >
         <div className="settings-main">
+          <section className="settings-card">
+            <div className="settings-card-heading">
+              <div className="settings-icon blue">
+                <MonitorCog size={20} />
+              </div>
+              <div>
+                <h3>General & Appearance</h3>
+                <p>Configure language and display preferences for this browser.</p>
+              </div>
+            </div>
+
+            <div className="settings-field">
+              <label htmlFor="settings-language"><Globe size={15} /> Language</label>
+              <select
+                id="settings-language"
+                value={language}
+                onChange={(event) => changeLanguage(event.target.value)}
+              >
+                <option value="th">ไทย</option>
+                <option value="en">English</option>
+              </select>
+              <small className="settings-field-help">Changes the interface language immediately.</small>
+            </div>
+
+            <div className="settings-field">
+              <label htmlFor="settings-date-format"><CalendarDays size={15} /> Date Format Preference</label>
+              <select
+                id="settings-date-format"
+                value={general.dateFormat}
+                onChange={(event) => setGeneral((current) => ({ ...current, dateFormat: event.target.value }))}
+              >
+                <option value="locale">ตามภาษาที่เลือก (Recommended)</option>
+                <option value="dmy">DD/MM/YYYY</option>
+                <option value="ymd">YYYY-MM-DD</option>
+              </select>
+              <small className="settings-field-help">Saved as a preference. Individual pages may continue using their existing date formatter.</small>
+            </div>
+
+            <div className="settings-toggle-row">
+              <div>
+                <strong>Compact Display</strong>
+                <p>Reduce spacing in supported settings panels.</p>
+              </div>
+              <label className="settings-switch">
+                <input
+                  type="checkbox"
+                  aria-label="Compact display"
+                  checked={general.compactMode}
+                  onChange={(event) => setGeneral((current) => ({ ...current, compactMode: event.target.checked }))}
+                />
+                <span />
+              </label>
+            </div>
+            <div className="settings-frontend-note">These preferences are stored in this browser and do not change company-wide settings.</div>
+          </section>
+
           <section className="settings-card">
             <div className="settings-card-heading">
               <div className="settings-icon purple">
@@ -355,6 +432,23 @@ export default function Settings({ account }) {
               Preferences are stored in this browser only. Notification
               delivery and real backup events are not connected.
             </div>
+          </section>
+
+          <section className="settings-card">
+            <div className="settings-card-heading">
+              <div className="settings-icon blue">
+                <Server size={20} />
+              </div>
+              <div>
+                <h3>System Information</h3>
+                <p>Current application environment.</p>
+              </div>
+            </div>
+            <div className="settings-info-row"><span>Application</span><strong>BackupGuard</strong></div>
+            <div className="settings-info-row"><span>Environment</span><strong>Local Development</strong></div>
+            <div className="settings-info-row"><span>Database</span><strong><Database size={14} /> MySQL / MariaDB</strong></div>
+            <div className="settings-info-row"><span>Storage</span><strong><HardDrive size={14} /> Browser preferences + local database</strong></div>
+            <div className="settings-frontend-note">Server deployment details and centralized configuration will be completed after the company server is available.</div>
           </section>
 
           <section className="settings-card">

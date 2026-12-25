@@ -1,420 +1,361 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  Server,
-  Database,
-  Cloud,
-  Settings2,
-  CircleAlert,
-  CheckCircle2,
-  MapPin,
-  ArrowRight,
-  X,
+  Server, Cloud, Settings2, CircleAlert, CheckCircle2, MapPin,
+  ArrowRight, X, RefreshCw, Plus, Database, Save, FlaskConical, Trash2,
 } from 'lucide-react'
+import {
+  getBackupSourceConfigurations,
+  getBackupStatus,
+  createBackupSource,
+  updateBackupSource,
+  deleteBackupSource,
+  testBackupSource,
+  scanBackupSource,
+} from '../services/api'
+import { useLanguage } from '../i18n/language-context'
 
-const STORAGE_KEY = 'backupGuard.sourceConfigurations'
-
-const sourceDefinitions = [
-  {
-    id: 1,
-    name: 'INET Server',
-    type: 'Server Storage',
-    location: 'INET Backup Storage',
-    icon: Server,
-    description: 'Backup files stored on INET server.',
-  },
-  {
-    id: 2,
-    name: 'HQ Server 1',
-    type: 'Local Server',
-    location: '172.18.19.4',
-    icon: Database,
-    description: 'Backup files stored on Head Office Server 1.',
-  },
-  {
-    id: 3,
-    name: 'HQ Server 2',
-    type: 'Local Server',
-    location: '172.18.19.8',
-    icon: Database,
-    description: 'Backup files stored on Head Office Server 2.',
-  },
-  {
-    id: 4,
-    name: 'Cloud Backup',
-    type: 'Cloud Storage',
-    location: 'OneDrive',
-    icon: Cloud,
-    description: 'Backup files stored in OneDrive.',
-  },
-]
-
-function createDefaultSources() {
-  return sourceDefinitions.map((source) => ({
-    ...source,
-    displayName: source.name,
-    folderPath: '',
-    configured: false,
-  }))
+const EMPTY_DRAFT = {
+  sourceName: '', storageType: 'NETWORK', folderPath: '',
+  databaseType: 'UNKNOWN', description: '',
 }
 
-function loadSourceConfiguration() {
+
+const TEST_STATUS_STORAGE_KEY = 'backupguard-source-test-status-v1'
+
+function readSavedTestStatuses() {
   try {
-    const storedConfiguration = window.localStorage.getItem(STORAGE_KEY)
-
-    if (!storedConfiguration) {
-      return { sources: createDefaultSources(), error: '' }
-    }
-
-    const configuration = JSON.parse(storedConfiguration)
-
-    if (!configuration || typeof configuration !== 'object' || Array.isArray(configuration)) {
-      throw new Error('Stored source configuration has an invalid format.')
-    }
-
-    const sources = sourceDefinitions.map((source) => {
-      const savedSource = configuration[source.id]
-
-      if (!savedSource || typeof savedSource !== 'object') {
-        return {
-          ...source,
-          displayName: source.name,
-          folderPath: '',
-          configured: false,
-        }
-      }
-
-      const savedDisplayName =
-        typeof savedSource.displayName === 'string'
-          ? savedSource.displayName.trim()
-          : ''
-
-      return {
-        ...source,
-        displayName: savedDisplayName || source.name,
-        folderPath:
-          typeof savedSource.folderPath === 'string'
-            ? savedSource.folderPath
-            : '',
-        configured: savedSource.configured === true,
-      }
-    })
-
-    return { sources, error: '' }
-  } catch (error) {
-    console.error('Unable to load source configuration.', error)
-    return {
-      sources: createDefaultSources(),
-      error: 'Saved settings could not be loaded. You can configure them again.',
-    }
+    const parsed = JSON.parse(localStorage.getItem(TEST_STATUS_STORAGE_KEY) || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return {}
   }
+}
+
+function saveTestStatus(sourceId, status, message, testedAt) {
+  try {
+    const current = readSavedTestStatuses()
+    current[String(sourceId)] = { status, message, testedAt }
+    localStorage.setItem(TEST_STATUS_STORAGE_KEY, JSON.stringify(current))
+  } catch {
+    // The page still updates for this session if browser storage is unavailable.
+  }
+}
+
+const statusLabels = {
+  FOUND: 'Available', EMPTY: 'Available · No backup files', NOT_CONFIGURED: 'Not Configured',
+  UNAVAILABLE: 'Unavailable', RUNNING: 'Running',
+}
+
+function iconFor(storageType) {
+  return storageType === 'ONEDRIVE' ? Cloud : Server
+}
+
+function statusClass(status) {
+  return ['FOUND', 'EMPTY'].includes(status) ? 'configured' : 'not-configured'
 }
 
 export default function BackupSources() {
-  const [sourceState, setSourceState] = useState(loadSourceConfiguration)
-  const [selectedSourceId, setSelectedSourceId] = useState(null)
-  const [draft, setDraft] = useState({ displayName: '', folderPath: '' })
-  const [validationError, setValidationError] = useState('')
+  const { localizeTree, formatNumber } = useLanguage()
+  const [sources, setSources] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editingSource, setEditingSource] = useState(null)
+  const [draft, setDraft] = useState(EMPTY_DRAFT)
+  const [busy, setBusy] = useState(false)
+  const [testingId, setTestingId] = useState(null)
+  const [scanningId, setScanningId] = useState(null)
+  const [deletingId, setDeletingId] = useState(null)
+  const [notice, setNotice] = useState('')
+  const [formError, setFormError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
 
-  const selectedSource =
-    sourceState.sources.find((source) => source.id === selectedSourceId) || null
-  const configuredCount = sourceState.sources.filter(
-    (source) => source.configured
-  ).length
+  const availableCount = useMemo(
+    () => sources.filter((s) => ['FOUND', 'EMPTY'].includes(s.status)).length,
+    [sources],
+  )
+  const notConfiguredCount = useMemo(
+    () => sources.filter((s) => !s.isActive || ['NOT_CONFIGURED', 'UNAVAILABLE'].includes(s.status)).length,
+    [sources],
+  )
 
   useEffect(() => {
-    if (selectedSourceId === null) {
-      return undefined
-    }
-
-    function handleKeyDown(event) {
-      if (event.key === 'Escape') {
-        closeModal()
+    let active = true
+    async function loadSources() {
+      setLoading(true)
+      setError('')
+      try {
+        const [sourceResponse, statusResponse] = await Promise.all([
+          getBackupSourceConfigurations(), getBackupStatus(),
+        ])
+        if (!active) return
+        const statusMap = new Map((statusResponse.data || []).map((item) => [String(item.id), item]))
+        const savedTestStatuses = readSavedTestStatuses()
+        setSources(
+  (sourceResponse.data || [])
+    .map((item) => {
+          const runtime = statusMap.get(String(item.sourceId))
+          const savedTest = savedTestStatuses[String(item.id)]
+          return {
+            ...item,
+            status: item.isActive
+              ? (savedTest?.status || runtime?.status || 'UNAVAILABLE')
+              : 'NOT_CONFIGURED',
+            message: item.isActive
+              ? (savedTest?.message || runtime?.message || '')
+              : '',
+            displayName: item.sourceName,
+            type: item.storageType === 'ONEDRIVE' ? 'OneDrive Cloud Storage' : 'Network / Local Storage',
+            icon: iconFor(item.storageType),
+          }
+        }))
+      } catch (err) {
+        if (active) setError(err.message || 'Unable to load Backup Sources.')
+      } finally {
+        if (active) setLoading(false)
       }
     }
+    loadSources()
+    return () => { active = false }
+  }, [reloadKey])
 
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [selectedSourceId])
+  function openAddModal() {
+    setEditingSource(null)
+    setDraft(EMPTY_DRAFT)
+    setFormError('')
+    setNotice('')
+    setModalOpen(true)
+  }
 
-  function openModal(source) {
-    setSelectedSourceId(source.id)
+  function openEditModal(source) {
+    setEditingSource(source)
     setDraft({
-      displayName: source.displayName,
-      folderPath: source.folderPath,
+      sourceName: source.sourceName,
+      storageType: source.storageType,
+      folderPath: source.folderPath || '',
+      databaseType: source.databaseType || 'UNKNOWN',
+      description: source.description || '',
+      isActive: source.isActive,
     })
-    setValidationError('')
+    setFormError('')
+    setNotice('')
+    setModalOpen(true)
   }
 
   function closeModal() {
-    setSelectedSourceId(null)
-    setValidationError('')
+    if (!busy) setModalOpen(false)
   }
 
-  function handleSave(event) {
+  async function handleSave(event) {
     event.preventDefault()
-
-    if (!selectedSource) {
+    setFormError('')
+    if (!draft.sourceName.trim() || !draft.folderPath.trim()) {
+      setFormError('กรุณากรอกชื่อ Source และ Folder/Path')
       return
     }
-
-    const displayName = draft.displayName.trim()
-
-    if (!displayName) {
-      setValidationError('Display name is required.')
-      return
-    }
-
-    const updatedSources = sourceState.sources.map((source) =>
-      source.id === selectedSource.id
-        ? {
-            ...source,
-            displayName,
-            folderPath: draft.folderPath.trim(),
-            configured: true,
-          }
-        : source
-    )
-    const configuration = Object.fromEntries(
-      updatedSources.map((source) => [
-        source.id,
-        {
-          displayName: source.displayName,
-          folderPath: source.folderPath,
-          configured: source.configured,
-        },
-      ])
-    )
-
+    setBusy(true)
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(configuration))
-    } catch (error) {
-      console.error('Unable to save source configuration.', error)
-      setSourceState((previous) => ({
-        ...previous,
-        error: 'Settings could not be saved in this browser.',
-      }))
-      return
+      const payload = {
+        sourceName: draft.sourceName.trim(),
+        storageType: draft.storageType,
+        folderPath: draft.folderPath.trim(),
+        databaseType: draft.databaseType,
+        description: draft.description.trim(),
+        ...(editingSource ? { isActive: draft.isActive } : {}),
+      }
+      if (editingSource) await updateBackupSource(editingSource.id, payload)
+      else await createBackupSource(payload)
+      setModalOpen(false)
+      setNotice(editingSource ? 'บันทึกการตั้งค่า Source แล้ว' : 'เพิ่ม Backup Source แล้ว')
+      setReloadKey((v) => v + 1)
+    } catch (err) {
+      setFormError(err.message || 'บันทึกไม่สำเร็จ')
+    } finally {
+      setBusy(false)
     }
-
-    setSourceState({ sources: updatedSources, error: '' })
-    closeModal()
   }
 
-  return (
+  async function handleDeleteSource(source) {
+    if (source.isSystem) {
+      setNotice('ไม่สามารถลบ Source หลักของบริษัทได้')
+      return
+    }
+
+    const confirmed = window.confirm(
+      `ยืนยันการลบ Backup Source "${source.sourceName}" หรือไม่?\n\nระบบจะลบประวัติ Scan, รายการไฟล์ และข้อมูล Size Monitoring ของ Source นี้ด้วย การลบไม่สามารถย้อนกลับได้`
+    )
+    if (!confirmed) return
+
+    setDeletingId(source.id)
+    setNotice('')
+    setError('')
+    try {
+      const result = await deleteBackupSource(source.id)
+      setNotice(result.message || `ลบ ${source.sourceName} แล้ว`)
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setNotice(`ลบ Source ไม่สำเร็จ: ${err.message}`)
+    } finally {
+      setDeletingId(null)
+    }
+  }
+
+  async function handleTest(source) {
+    setTestingId(source.id)
+    setNotice('')
+    try {
+      const result = await testBackupSource(source.id)
+      const connected = result?.connected === true || result?.success === true
+      const fileCount = Number(result?.fileCount ?? 0)
+      const status = connected
+        ? (fileCount > 0 ? 'FOUND' : 'EMPTY')
+        : 'UNAVAILABLE'
+      const message = result?.message || (
+        connected ? 'เชื่อมต่อ Source สำเร็จ' : 'ไม่สามารถเชื่อมต่อ Source ได้'
+      )
+      const testedAt = new Date().toISOString()
+
+      setSources((current) => current.map((item) => (
+        String(item.id) === String(source.id)
+          ? { ...item, status, message, lastTestedAt: testedAt }
+          : item
+      )))
+      saveTestStatus(source.id, status, message, testedAt)
+      setNotice(message)
+    } catch (err) {
+      const message = err.message || 'ไม่สามารถเชื่อมต่อ Source ได้'
+      const testedAt = new Date().toISOString()
+      setSources((current) => current.map((item) => (
+        String(item.id) === String(source.id)
+          ? { ...item, status: 'UNAVAILABLE', message, lastTestedAt: testedAt }
+          : item
+      )))
+      saveTestStatus(source.id, 'UNAVAILABLE', message, testedAt)
+      setNotice(`ทดสอบไม่ผ่าน: ${message}`)
+    } finally {
+      setTestingId(null)
+    }
+  }
+
+
+  async function handleScanSource(source) {
+    if (!source.isActive || scanningId !== null) return
+
+    const confirmed = window.confirm(
+      `ต้องการเริ่ม Scan Backup Sources ที่เปิดใช้งานทั้งหมดใช่หรือไม่?\nBackend ปัจจุบันจะสแกนทุก Source ในรอบเดียว ไม่ใช่เฉพาะ ${source.sourceName}`
+    )
+    if (!confirmed) return
+
+    setScanningId(source.id)
+    setNotice('')
+    try {
+      const result = await scanBackupSource(source.id)
+      const sourceResult = Array.isArray(result.sources) ? result.sources[0] : null
+      const fileCount = Number(sourceResult?.fileCount ?? result.totalFiles ?? 0)
+      const status = sourceResult?.scanStatus || result.scanStatus || 'Unknown'
+      setNotice(
+        `Scan รอบรวมเสร็จแล้ว: ${status}, พบไฟล์รวม ${fileCount} ไฟล์ (Scan ID: ${result.scanId})`
+      )
+      setReloadKey((value) => value + 1)
+    } catch (err) {
+      setNotice(`Scan ไม่สำเร็จ: ${err.message}`)
+    } finally {
+      setScanningId(null)
+    }
+  }
+
+  return localizeTree(
     <div className="dashboard-content">
       <div className="page-heading">
         <div>
           <h1>Backup Sources</h1>
           <p>Manage and monitor all registered backup locations.</p>
         </div>
-
         <div className="source-count">
           <Server size={17} />
-          <span>4 Registered Sources</span>
+          <span>{loading ? 'Loading Sources...' : `${formatNumber(sources.length)} Registered Sources`}</span>
         </div>
       </div>
 
       <div className="source-summary">
-        <div>
-          <span>Total Sources</span>
-          <strong>{sourceState.sources.length}</strong>
-        </div>
-
-        <div>
-          <span>Configured</span>
-          <strong>{configuredCount}</strong>
-        </div>
-
-        <div>
-          <span>Not Configured</span>
-          <strong>{sourceState.sources.length - configuredCount}</strong>
-        </div>
+        <div><span>Total Sources</span><strong>{loading ? '—' : formatNumber(sources.length)}</strong></div>
+        <div><span>Available</span><strong>{loading ? '—' : formatNumber(availableCount)}</strong></div>
+        <div><span>Inactive / Unavailable</span><strong>{loading ? '—' : formatNumber(notConfiguredCount)}</strong></div>
       </div>
 
       <div className="source-list-heading">
         <div>
           <h2>Registered Backup Locations</h2>
-          <p>Overview of available backup storage locations.</p>
+          <p>เพิ่มแหล่งจัดเก็บ Backup ได้จากหน้านี้ โดยไม่ต้องแก้โค้ดทุกครั้ง</p>
         </div>
+        <button type="button" className="settings-save-btn" onClick={openAddModal}>
+          <Plus size={16} /> Add Backup Source
+        </button>
       </div>
 
-      <div className="source-grid">
-        {sourceState.sources.map((source) => {
-          const SourceIcon = source.icon
+      {notice && <p className="source-config-notice" role="status">{notice}</p>}
+      {loading && <div className="history-empty" role="status"><RefreshCw size={24} className="spin"/><strong>Loading Backup Sources...</strong></div>}
+      {!loading && error && <div className="history-error-message" role="alert"><strong>Unable to Load Backup Sources</strong><p>{error}</p><button type="button" className="history-view-button" onClick={() => setReloadKey((v) => v + 1)}><RefreshCw size={15}/> Try Again</button></div>}
 
-          return (
-            <div className="source-card" key={source.id}>
-              <div className="source-card-top">
-                <div className="source-card-icon">
-                  <SourceIcon size={23} />
+      {!loading && !error && sources.length > 0 && (
+        <div className="source-grid">
+          {sources.map((source) => {
+            const Icon = source.icon
+            return (
+              <article className="source-card" key={source.id}>
+                <div className="source-card-top">
+                  <div className="source-card-icon"><Icon size={23}/></div>
+                  <span className={`status-badge ${statusClass(source.status)}`}><span className="status-dot"/>{source.isActive ? (statusLabels[source.status] || source.status) : 'Inactive'}</span>
                 </div>
-
-                <span
-                  className={`status-badge ${
-                    source.configured ? 'configured' : 'not-configured'
-                  }`}
-                >
-                  <span className="status-dot" />
-                  {source.configured ? 'Configured' : 'Not Configured'}
-                </span>
-              </div>
-
-              <h3>{source.displayName}</h3>
-              <p className="source-type">{source.type}</p>
-
-              <div className="source-location">
-                <MapPin size={15} />
-                <span>{source.location}</span>
-              </div>
-
-              <div className="source-path">
-                <span>Folder/Path:</span>
-                <strong>{source.folderPath || 'Not specified'}</strong>
-              </div>
-
-              <p className="source-description">{source.description}</p>
-
-              <div className="source-card-footer">
-                <span>
-                  {source.configured ? (
-                    <CheckCircle2 size={14} />
-                  ) : (
-                    <CircleAlert size={14} />
-                  )}
-                  {source.configured ? 'Frontend settings saved' : 'Setup required'}
-                </span>
-
-                <button
-                  type="button"
-                  onClick={() => openModal(source)}
-                  aria-label={`Configure ${source.displayName}`}
-                >
-                  Configure
-                  <ArrowRight size={15} />
-                </button>
-              </div>
-            </div>
-          )
-        })}
-      </div>
-
-      <div className="source-info">
-        <Settings2 size={19} />
-        <div>
-          <strong>Frontend Configuration Only</strong>
-          <p>
-            Display names and folder paths are saved in this browser only.
-            No credentials are collected, and no server connection or path
-            verification is performed.
-          </p>
+                <h3>{source.sourceName}</h3>
+                <p className="source-type">{source.type} · {source.databaseType || 'UNKNOWN'}</p>
+                <div className="source-location"><MapPin size={15}/><span>{source.storageType === 'ONEDRIVE' ? 'Microsoft OneDrive' : 'Network / Local Disk'}</span></div>
+                <div className="source-path"><span>Folder/Path:</span><strong>{source.folderPath || 'Not specified'}</strong></div>
+                <p className="source-description">{source.message || source.description || `Source code: ${source.sourceCode}`}</p>
+                <div className="source-card-footer">
+                  <span>{['FOUND', 'EMPTY'].includes(source.status) ? <CheckCircle2 size={14}/> : <CircleAlert size={14}/>} {source.isActive ? (['FOUND', 'EMPTY'].includes(source.status) ? (source.lastTestedAt ? 'Connection test passed' : 'Backend scan available') : 'Check source connection') : 'Disabled — excluded from scans'}</span>
+                  <div className="source-card-actions">
+                    <button type="button" className="source-action-btn source-action-test" onClick={() => handleTest(source)} disabled={testingId === source.id || scanningId === source.id || !source.isActive} title="Test connection"><FlaskConical size={14}/>{testingId === source.id ? 'Testing...' : 'Test'}</button>
+                    <button type="button" className="source-action-btn source-action-scan" onClick={() => handleScanSource(source)} disabled={!source.isActive || scanningId !== null || testingId === source.id} title="Scan all active sources"><RefreshCw size={14} className={scanningId === source.id ? 'spin' : ''}/>{scanningId === source.id ? 'Scanning...' : 'Scan'}</button>
+                    <button type="button" className="source-action-btn source-action-configure" onClick={() => openEditModal(source)} aria-label={`Configure ${source.sourceName}`}><Settings2 size={14}/> Configure <ArrowRight size={14}/></button>
+                    <button
+                      type="button"
+                      className="source-action-btn source-action-delete"
+                      onClick={() => handleDeleteSource(source)}
+                      disabled={deletingId === source.id || scanningId === source.id || testingId === source.id}
+                      aria-label={`Delete ${source.sourceName}`}
+                      title={source.isSystem ? 'Built-in company source cannot be deleted' : 'Delete this backup source'}
+                    >
+                      <Trash2 size={14}/>{deletingId === source.id ? 'Deleting...' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              </article>
+            )
+          })}
         </div>
-      </div>
-
-      {sourceState.error && (
-        <p className="source-config-error" role="alert">
-          {sourceState.error}
-        </p>
       )}
 
-      {selectedSource && (
-        <div
-          className="history-modal-overlay"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) {
-              closeModal()
-            }
-          }}
-        >
-          <section
-            className="history-modal source-config-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="source-config-title"
-          >
+      {!loading && !error && sources.length === 0 && <div className="history-empty"><Database size={24}/><strong>No Backup Sources registered</strong><p>กด Add Backup Source เพื่อเพิ่มแหล่งแรก</p></div>}
+
+      <div className="source-info"><Settings2 size={19}/><div><strong>Backend Status</strong><p>การตั้งค่า Source ถูกบันทึกใน PostgreSQL และ Scanner จะอ่านเฉพาะ Source ที่เปิดใช้งาน การทดสอบ Network Share ต้องให้เครื่องที่รัน Backend เข้าถึง Path ได้ ส่วน OneDrive ใช้สิทธิ์ Microsoft Graph ที่ตั้งค่าไว้ใน Backend</p></div></div>
+
+      {modalOpen && (
+        <div className="history-modal-overlay" onClick={(event) => { if (event.target === event.currentTarget) closeModal() }}>
+          <section className="history-modal source-config-modal" role="dialog" aria-modal="true" aria-labelledby="source-config-title">
             <div className="history-modal-heading">
-              <div>
-                <h2 id="source-config-title">
-                  Configure {selectedSource.name}
-                </h2>
-                <p>
-                  {selectedSource.type} · {selectedSource.location}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={closeModal}
-                aria-label="Close configuration"
-              >
-                <X size={20} />
-              </button>
+              <div><h2 id="source-config-title">{editingSource ? `Configure ${editingSource.sourceName}` : 'Add Backup Source'}</h2><p>ตั้งค่าพื้นที่จัดเก็บไฟล์ Backup ที่ต้องการตรวจสอบ</p></div>
+              <button type="button" onClick={closeModal} aria-label="Close" disabled={busy}><X size={20}/></button>
             </div>
-
-            <p className="source-config-note">
-              Settings are saved in this browser only. This does not connect to
-              or verify the backup source.
-            </p>
-
             <form onSubmit={handleSave}>
-              <div className="settings-field">
-                <label htmlFor="source-display-name">Display Name</label>
-                <input
-                  id="source-display-name"
-                  type="text"
-                  value={draft.displayName}
-                  onChange={(event) => {
-                    setDraft((previous) => ({
-                      ...previous,
-                      displayName: event.target.value,
-                    }))
-                    setValidationError('')
-                  }}
-                  aria-invalid={Boolean(validationError)}
-                  aria-describedby={
-                    validationError ? 'source-config-error' : undefined
-                  }
-                  required
-                />
-              </div>
-
-              <div className="settings-field">
-                <label htmlFor="source-folder-path">Folder/Path (optional)</label>
-                <input
-                  id="source-folder-path"
-                  type="text"
-                  value={draft.folderPath}
-                  onChange={(event) =>
-                    setDraft((previous) => ({
-                      ...previous,
-                      folderPath: event.target.value,
-                    }))
-                  }
-                  placeholder="Leave blank if unknown"
-                />
-              </div>
-
-              {validationError && (
-                <p
-                  id="source-config-error"
-                  className="source-config-error"
-                  role="alert"
-                >
-                  {validationError}
-                </p>
-              )}
-
-              <div className="source-config-actions">
-                <button
-                  type="button"
-                  className="settings-outline-btn"
-                  onClick={closeModal}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="settings-save-btn">
-                  Save
-                </button>
-              </div>
+              <div className="settings-field"><label htmlFor="source-name">Source Name</label><input id="source-name" value={draft.sourceName} onChange={(e) => setDraft((d) => ({ ...d, sourceName: e.target.value }))} placeholder="เช่น Finance SQL Backup" required maxLength={120}/></div>
+              <div className="settings-field"><label htmlFor="source-storage">Storage Type</label><select id="source-storage" value={draft.storageType} onChange={(e) => setDraft((d) => ({ ...d, storageType: e.target.value, folderPath: '' }))} disabled={Boolean(editingSource)}><option value="NETWORK">Hard Disk / Network Share</option><option value="ONEDRIVE">OneDrive</option></select></div>
+              <div className="settings-field"><label htmlFor="source-path">{draft.storageType === 'ONEDRIVE' ? 'OneDrive Folder Path' : 'Folder Path / UNC Path'}</label><input id="source-path" value={draft.folderPath} onChange={(e) => setDraft((d) => ({ ...d, folderPath: e.target.value }))} placeholder={draft.storageType === 'ONEDRIVE' ? 'เช่น BACKUPSQL หรือ Department/SQL' : String.raw`เช่น \192.168.1.10\backup หรือ D:\Backup`} required/><small>{draft.storageType === 'ONEDRIVE' ? 'ระบุ path ภายใน OneDrive ของบัญชีที่ตั้งค่าใน Backend ไม่ต้องใส่ URL' : 'Backend ต้องรันบนเครื่องที่มีสิทธิ์อ่านโฟลเดอร์นี้'}</small></div>
+              <div className="settings-field"><label htmlFor="source-db-type">Database Type</label><select id="source-db-type" value={draft.databaseType} onChange={(e) => setDraft((d) => ({ ...d, databaseType: e.target.value }))}><option value="UNKNOWN">Not specified / Mixed</option><option value="MYSQL">MySQL</option><option value="SQL_SERVER">SQL Server</option></select></div>
+              <div className="settings-field"><label htmlFor="source-description">Description (optional)</label><input id="source-description" value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="รายละเอียดของแหล่ง Backup" maxLength={500}/></div>
+              {editingSource && <label className="source-active-toggle"><input type="checkbox" checked={Boolean(draft.isActive)} onChange={(e) => setDraft((d) => ({ ...d, isActive: e.target.checked }))}/> เปิดใช้งาน Source นี้ (ปิดแล้วจะไม่ถูกรวมในการ Scan รอบใหม่)</label>}
+              {formError && <p className="source-config-error" role="alert">{formError}</p>}
+              <div className="source-config-actions"><button type="button" className="settings-outline-btn" onClick={closeModal} disabled={busy}>Cancel</button><button type="submit" className="settings-save-btn" disabled={busy}><Save size={15}/>{busy ? 'Saving...' : 'Save Source'}</button></div>
             </form>
           </section>
         </div>

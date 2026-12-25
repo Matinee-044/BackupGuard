@@ -182,3 +182,14 @@
     border-right-color: var(--border);
   }
 }
+
+
+/* Backup Sources management additions */
+.source-list-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.source-card-actions { display: flex; align-items: center; gap: 8px; }
+.source-card-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.source-config-notice { margin: 12px 0; padding: 11px 14px; border: 1px solid #b7e4ce; border-radius: 10px; color: #137a4b; background: #effaf4; }
+.source-config-modal .settings-field small { display: block; margin-top: 6px; color: #7b8794; font-size: 12px; line-height: 1.5; }
+.source-active-toggle { display: flex; align-items: center; gap: 9px; margin: 12px 0; color: #475569; font-size: 13px; }
+.source-active-toggle input { width: 16px; height: 16px; }
+@media (max-width: 640px) { .source-list-heading { align-items: stretch; } .source-list-heading > button { width: 100%; justify-content: center; } .source-card-actions { flex-wrap: wrap; } }

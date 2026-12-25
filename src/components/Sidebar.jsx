@@ -6,10 +6,12 @@ import {
   ClipboardCheck,
   CalendarDays,
   History,
+  Activity,
   FileBarChart,
   Settings,
   LogOut
 } from 'lucide-react'
+import { useLanguage } from '../i18n/language-context'
 
 const menus = [
   { name: 'Dashboard', icon: LayoutDashboard },
@@ -17,6 +19,8 @@ const menus = [
   { name: 'Backup Checklist', icon: ClipboardCheck },
   { name: 'Backup Schedule', icon: CalendarDays },
   { name: 'Backup History', icon: History },
+  { name: 'Size Monitoring', icon: Activity },
+  { name: 'Restore Verification', icon: ShieldCheck },
   { name: 'Reports', icon: FileBarChart }
 ]
 
@@ -25,10 +29,13 @@ export default function Sidebar({
   onNavigate,
   onSignOut,
   mobileMenuOpen,
+  collapsed = false,
 }) {
-  return (
+  const { localizeTree } = useLanguage()
+
+  return localizeTree(
     <aside
-      className={`sidebar ${mobileMenuOpen ? 'sidebar-open' : ''}`}
+      className={`sidebar ${mobileMenuOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-is-collapsed' : ''}`}
       style={mobileMenuOpen ? { display: 'flex' } : undefined}
     >
 

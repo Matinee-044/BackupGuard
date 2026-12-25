@@ -1,3 +1,4 @@
+
 import { useEffect, useMemo, useState } from 'react'
 import {
   Search,
@@ -9,20 +10,22 @@ import {
   FileText,
   Eye,
   X,
-  Download,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react'
 import { getBackupFiles } from '../services/api'
-
-const sources = [
-  { id: 'INET', name: 'INET Server' },
-  { id: 'HQ-01', name: 'HQ Server 1' },
-  { id: 'HQ-02', name: 'HQ Server 2' },
-  { id: 'CLOUD', name: 'Cloud Backup' },
-]
+import { useLanguage } from '../i18n/language-context'
 
 const emptyList = []
-const statuses = ['FOUND', 'EMPTY', 'NOT_CONFIGURED', 'UNAVAILABLE']
+const statuses = ['FOUND', 'EMPTY', 'NOT_CONFIGURED', 'UNAVAILABLE', 'NOT_SCANNED']
 const validStatuses = new Set(statuses)
+
+function getSourceDisplayName(sourceId, sourceName) {
+  return sourceId === 'HQ-SHARE' ? 'HQ Backup Share' : sourceName
+}
 
 function normalizeApiResponse(response) {
   const data = response?.data
@@ -49,13 +52,15 @@ function normalizeApiResponse(response) {
 
     return {
       sourceId: source.sourceId,
-      sourceName: source.sourceName,
+      sourceName: getSourceDisplayName(source.sourceId, source.sourceName),
       status: source.status,
     }
   })
+
   const sourceStatusById = new Map(
     normalizedSources.map((source) => [source.sourceId, source.status])
   )
+
   const normalizedFiles = data.files.map((file, index) => {
     if (
       !file ||
@@ -82,7 +87,7 @@ function normalizeApiResponse(response) {
       name: file.fileName,
       extension: file.extension,
       sourceId: file.sourceId,
-      source: file.sourceName,
+      source: getSourceDisplayName(file.sourceId, file.sourceName),
       sizeBytes: file.sizeBytes,
       modifiedAt: file.modifiedAt,
       status,
@@ -110,8 +115,12 @@ function getStatusClass(status) {
   return 'pending'
 }
 
-function formatFileSize(sizeBytes) {
-  if (typeof sizeBytes !== 'number' || !Number.isFinite(sizeBytes) || sizeBytes < 0) {
+function formatFileSize(sizeBytes, formatNumber) {
+  if (
+    typeof sizeBytes !== 'number' ||
+    !Number.isFinite(sizeBytes) ||
+    sizeBytes < 0
+  ) {
     return '—'
   }
 
@@ -120,17 +129,25 @@ function formatFileSize(sizeBytes) {
     { value: 1024 ** 2, label: 'MB' },
     { value: 1024, label: 'KB' },
   ]
+
   const unit = units.find((item) => sizeBytes >= item.value)
 
   if (!unit) {
-    return `${Number((sizeBytes / 1024).toFixed(2))} KB`
+    return `${formatNumber(sizeBytes / 1024, {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 2,
+    })} KB`
   }
 
-  const formattedSize = Number((sizeBytes / unit.value).toFixed(2))
+  const formattedSize = formatNumber(sizeBytes / unit.value, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  })
+
   return `${formattedSize} ${unit.label}`
 }
 
-function formatModifiedDate(value) {
+function formatModifiedDate(value, formatDate) {
   if (!value) {
     return '—'
   }
@@ -141,15 +158,21 @@ function formatModifiedDate(value) {
     return '—'
   }
 
-  return new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
+  return formatDate(date, {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
-    timeZone: 'Asia/Bangkok',
-  }).format(date)
+  })
+}
+
+function getModifiedTimestamp(value) {
+  if (!value) {
+    return null
+  }
+
+  const timestamp = new Date(value).getTime()
+
+  return Number.isNaN(timestamp) ? null : timestamp
 }
 
 function formatDetailLabel(value) {
@@ -171,12 +194,19 @@ function formatDetailValue(value) {
 }
 
 function BackupChecklist() {
+  const { localizeTree, formatDate, formatNumber } = useLanguage()
+
   const [search, setSearch] = useState('')
   const [selectedSourceId, setSelectedSourceId] = useState('')
   const [selectedStatus, setSelectedStatus] = useState('All Status')
   const [selectedFile, setSelectedFile] = useState(null)
-  const [downloadNotice, setDownloadNotice] = useState('')
   const [retryCount, setRetryCount] = useState(0)
+  const [currentPage, setCurrentPage] = useState(1)
+  const pageSize = 10
+
+  // Default: newest modified date first
+  const [sortDirection, setSortDirection] = useState('desc')
+
   const [requestResult, setRequestResult] = useState({
     key: null,
     files: [],
@@ -184,6 +214,7 @@ function BackupChecklist() {
     fileCount: 0,
     error: '',
   })
+
   const requestKey = `${selectedSourceId}:${retryCount}`
 
   useEffect(() => {
@@ -196,7 +227,12 @@ function BackupChecklist() {
         }
 
         const result = normalizeApiResponse(response)
-        setRequestResult({ key: requestKey, ...result, error: '' })
+
+        setRequestResult({
+          key: requestKey,
+          ...result,
+          error: '',
+        })
       })
       .catch((requestError) => {
         if (!active) {
@@ -224,37 +260,74 @@ function BackupChecklist() {
   const loading = !requestIsCurrent
   const error = requestIsCurrent ? requestResult.error : ''
   const files = requestIsCurrent ? requestResult.files : emptyList
-  const sourceStatuses = requestIsCurrent ? requestResult.sources : emptyList
+  const sourceStatuses = requestIsCurrent
+    ? requestResult.sources
+    : emptyList
   const fileCount = requestIsCurrent ? requestResult.fileCount : 0
 
   const filteredFiles = useMemo(() => {
     const query = search.trim().toLocaleLowerCase()
 
-    return files.filter((file) => {
+    const filtered = files.filter((file) => {
       const matchesSearch =
         !query ||
         file.name.toLocaleLowerCase().includes(query) ||
         file.source.toLocaleLowerCase().includes(query) ||
         file.extension.toLocaleLowerCase().includes(query)
+
       const matchesSource =
         !selectedSourceId || file.sourceId === selectedSourceId
+
       const matchesStatus =
         selectedStatus === 'All Status' || file.status === selectedStatus
 
       return matchesSearch && matchesSource && matchesStatus
     })
-  }, [files, search, selectedSourceId, selectedStatus])
+
+    return [...filtered].sort((a, b) => {
+      const dateA = getModifiedTimestamp(a.modifiedAt)
+      const dateB = getModifiedTimestamp(b.modifiedAt)
+
+      // Put records without a valid date at the bottom
+      if (dateA === null && dateB === null) return 0
+      if (dateA === null) return 1
+      if (dateB === null) return -1
+
+      return sortDirection === 'desc'
+        ? dateB - dateA
+        : dateA - dateB
+    })
+  }, [
+    files,
+    search,
+    selectedSourceId,
+    selectedStatus,
+    sortDirection,
+  ])
+
+  // Show only 10 records at a time while keeping search and filters
+  // applied to the complete file list.
+  const totalPages = Math.max(1, Math.ceil(filteredFiles.length / pageSize))
+  const safeCurrentPage = Math.min(currentPage, totalPages)
+  const pageStartIndex = (safeCurrentPage - 1) * pageSize
+  const paginatedFiles = filteredFiles.slice(
+    pageStartIndex,
+    pageStartIndex + pageSize
+  )
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [search, selectedSourceId, selectedStatus, sortDirection])
 
   const foundSources = sourceStatuses.filter(
     (source) => source.status === 'FOUND'
   ).length
-  const emptySources = sourceStatuses.filter(
-    (source) => source.status === 'EMPTY'
-  ).length
-  const unavailableSources = sourceStatuses.filter(
-    (source) =>
-      source.status === 'NOT_CONFIGURED' || source.status === 'UNAVAILABLE'
-  ).length
+
+  // Only show sources that currently contain backup files.
+  const availableSources = sourceStatuses.filter(
+    (source) => source.status === 'FOUND'
+  )
+
   const hasActiveFilters =
     Boolean(search.trim()) ||
     Boolean(selectedSourceId) ||
@@ -272,6 +345,7 @@ function BackupChecklist() {
     }
 
     document.addEventListener('keydown', handleKeyDown)
+
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [selectedFile])
 
@@ -279,15 +353,15 @@ function BackupChecklist() {
     setSearch('')
     setSelectedSourceId('')
     setSelectedStatus('All Status')
-    setDownloadNotice('')
     setSelectedFile(null)
   }
 
-  function showDownloadUnavailable(file) {
-    setDownloadNotice(
-      `Download is unavailable for ${file.name}: the Backend API provides file metadata only.`
+  function toggleSortDirection() {
+    setSortDirection((current) =>
+      current === 'desc' ? 'asc' : 'desc'
     )
   }
+
 
   const additionalInfo =
     selectedFile?.additionalInfo &&
@@ -296,7 +370,7 @@ function BackupChecklist() {
       ? Object.entries(selectedFile.additionalInfo)
       : []
 
-  return (
+  return localizeTree(
     <div className="dashboard-content">
       <div className="page-heading">
         <div>
@@ -306,16 +380,6 @@ function BackupChecklist() {
           </p>
         </div>
 
-        <div className="checklist-date">
-          <Clock3 size={16} />
-          <span>
-            {loading
-              ? 'Loading...'
-              : error
-                ? 'Backend unavailable'
-                : 'Backend Data'}
-          </span>
-        </div>
       </div>
 
       <section className="checklist-stats">
@@ -325,7 +389,9 @@ function BackupChecklist() {
           </div>
           <div>
             <span>Total Files</span>
-            <strong>{loading || error ? '—' : fileCount}</strong>
+            <strong>
+              {loading || error ? '—' : formatNumber(fileCount)}
+            </strong>
           </div>
         </div>
 
@@ -335,29 +401,12 @@ function BackupChecklist() {
           </div>
           <div>
             <span>Sources Found</span>
-            <strong>{loading || error ? '—' : foundSources}</strong>
+            <strong>
+              {loading || error ? '—' : formatNumber(foundSources)}
+            </strong>
           </div>
         </div>
 
-        <div className="checklist-stat-card">
-          <div className="checklist-stat-icon orange">
-            <Clock3 size={21} />
-          </div>
-          <div>
-            <span>Sources Empty</span>
-            <strong>{loading || error ? '—' : emptySources}</strong>
-          </div>
-        </div>
-
-        <div className="checklist-stat-card">
-          <div className="checklist-stat-icon red">
-            <AlertTriangle size={21} />
-          </div>
-          <div>
-            <span>Sources Not Ready</span>
-            <strong>{loading || error ? '—' : unavailableSources}</strong>
-          </div>
-        </div>
       </section>
 
       <section className="dashboard-panel checklist-panel">
@@ -368,7 +417,9 @@ function BackupChecklist() {
           </div>
 
           <span className="checklist-record-count">
-            {filteredFiles.length} Records
+            {loading || error
+              ? '—'
+              : `Showing ${formatNumber(filteredFiles.length === 0 ? 0 : pageStartIndex + 1)}-${formatNumber(Math.min(pageStartIndex + pageSize, filteredFiles.length))} of ${formatNumber(filteredFiles.length)} files`}
           </span>
         </div>
 
@@ -381,8 +432,7 @@ function BackupChecklist() {
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value)
-                setDownloadNotice('')
-              }}
+                          }}
               aria-label="Search files by name or source"
             />
           </div>
@@ -394,14 +444,14 @@ function BackupChecklist() {
               onChange={(event) => {
                 setSelectedSourceId(event.target.value)
                 setSelectedFile(null)
-                setDownloadNotice('')
-              }}
+                          }}
               aria-label="Filter by backup source"
             >
               <option value="">All Sources</option>
-              {sources.map((source) => (
-                <option key={source.id} value={source.id}>
-                  {source.name}
+
+              {availableSources.map((source) => (
+                <option key={source.sourceId} value={source.sourceId}>
+                  {source.sourceName}
                 </option>
               ))}
             </select>
@@ -414,6 +464,7 @@ function BackupChecklist() {
               aria-label="Filter by source status"
             >
               <option>All Status</option>
+
               {statuses.map((status) => (
                 <option key={status}>{status}</option>
               ))}
@@ -430,11 +481,6 @@ function BackupChecklist() {
           </button>
         </div>
 
-        {downloadNotice && (
-          <p className="checklist-download-notice" role="status">
-            {downloadNotice}
-          </p>
-        )}
 
         <div className="table-wrapper">
           <table className="backup-table checklist-table">
@@ -445,7 +491,31 @@ function BackupChecklist() {
                 <th>EXTENSION</th>
                 <th>SOURCE</th>
                 <th>SIZE</th>
-                <th>LAST MODIFIED</th>
+
+                <th>
+                  <button
+                    type="button"
+                    onClick={toggleSortDirection}
+                    className="checklist-sort-button"
+                    title={
+                      sortDirection === 'desc'
+                        ? 'Currently newest first. Click to show oldest first.'
+                        : 'Currently oldest first. Click to show newest first.'
+                    }
+                    aria-label="Sort by Last Modified"
+                  >
+                    LAST MODIFIED
+
+                    {sortDirection === 'desc' ? (
+                      <ArrowDown size={14} />
+                    ) : sortDirection === 'asc' ? (
+                      <ArrowUp size={14} />
+                    ) : (
+                      <ArrowUpDown size={14} />
+                    )}
+                  </button>
+                </th>
+
                 <th>SOURCE STATUS</th>
                 <th>ACTION</th>
               </tr>
@@ -468,10 +538,13 @@ function BackupChecklist() {
                     <div className="history-error-message" role="alert">
                       <strong>Unable to load backup files</strong>
                       <p>{error}</p>
+
                       <button
                         type="button"
                         className="secondary-button"
-                        onClick={() => setRetryCount((count) => count + 1)}
+                        onClick={() =>
+                          setRetryCount((count) => count + 1)
+                        }
                       >
                         Retry
                       </button>
@@ -479,9 +552,10 @@ function BackupChecklist() {
                   </td>
                 </tr>
               ) : filteredFiles.length > 0 ? (
-                filteredFiles.map((file, index) => (
+                paginatedFiles.map((file, index) => (
                   <tr key={file.id}>
-                    <td>{index + 1}</td>
+                    <td>{formatNumber(pageStartIndex + index + 1)}</td>
+
                     <td>
                       <div className="checklist-file-name">
                         <div className="checklist-file-icon">
@@ -490,12 +564,18 @@ function BackupChecklist() {
                         <span>{file.name}</span>
                       </div>
                     </td>
+
                     <td>{file.extension}</td>
                     <td>{file.source}</td>
+
                     <td className="checklist-size">
-                      {formatFileSize(file.sizeBytes)}
+                      {formatFileSize(file.sizeBytes, formatNumber)}
                     </td>
-                    <td>{formatModifiedDate(file.modifiedAt)}</td>
+
+                    <td>
+                      {formatModifiedDate(file.modifiedAt, formatDate)}
+                    </td>
+
                     <td>
                       <span
                         className={`checklist-status ${getStatusClass(file.status)}`}
@@ -504,26 +584,19 @@ function BackupChecklist() {
                         {file.status}
                       </span>
                     </td>
+
                     <td>
-                      <div className="checklist-row-actions">
-                        <button
-                          type="button"
-                          className="history-view-button"
-                          onClick={() => setSelectedFile(file)}
-                        >
-                          <Eye size={14} />
-                          View
-                        </button>
-                        <button
-                          type="button"
-                          className="history-view-button"
-                          onClick={() => showDownloadUnavailable(file)}
-                        >
-                          <Download size={14} />
-                          Download
-                        </button>
-                      </div>
-                    </td>
+  <div className="checklist-row-actions">
+    <button
+      type="button"
+      className="history-view-button"
+      onClick={() => setSelectedFile(file)}
+    >
+      <Eye size={14} />
+      View
+    </button>
+  </div>
+</td>
                   </tr>
                 ))
               ) : (
@@ -532,11 +605,13 @@ function BackupChecklist() {
                     <div className="checklist-empty">
                       <Files size={28} />
                       <strong>No files found</strong>
+
                       <p>
                         {files.length === 0
                           ? 'The Backend returned no backup files for the selected Source.'
                           : 'Try changing your search or filters.'}
                       </p>
+
                       {hasActiveFilters && (
                         <button
                           type="button"
@@ -556,19 +631,45 @@ function BackupChecklist() {
 
         <div className="checklist-table-footer">
           <span>
-            {loading
-              ? 'Loading backup file records'
-              : error
-                ? 'Backup file records unavailable'
-                : `Showing ${filteredFiles.length} of ${fileCount} files`}
+            Sorted by Last Modified: {sortDirection === 'desc' ? 'Newest First' : 'Oldest First'}
           </span>
-          <span>Live Backend Scanner data</span>
+
+          {!loading && !error && filteredFiles.length > 0 && (
+            <div className="checklist-pagination" aria-label="Backup file pages" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+              <span className="checklist-pagination-info" style={{ color: '#64748B', marginRight: 6 }}>
+                Page {formatNumber(safeCurrentPage)} of {formatNumber(totalPages)}
+              </span>
+              <button
+                type="button"
+                className="checklist-page-button"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 32, padding: '6px 11px', border: '1px solid #DCE3ED', borderRadius: 7, background: '#FFFFFF', color: '#356AE6', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                disabled={safeCurrentPage <= 1}
+                aria-label="Previous page"
+              >
+                <ChevronLeft size={15} />
+                Previous
+              </button>
+              <button
+                type="button"
+                className="checklist-page-button"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, minHeight: 32, padding: '6px 11px', border: '1px solid #DCE3ED', borderRadius: 7, background: '#FFFFFF', color: '#356AE6', fontSize: 11, fontWeight: 600, cursor: 'pointer' }}
+                onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                disabled={safeCurrentPage >= totalPages}
+                aria-label="Next page"
+              >
+                Next
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
       {!loading && !error && (
         <div className="checklist-note">
           <AlertTriangle size={18} />
+
           <div>
             <strong>Scanner Status</strong>
             <p>
@@ -576,7 +677,10 @@ function BackupChecklist() {
               file contents and integrity are not verified. Source statuses:{' '}
               {sourceStatuses.length
                 ? sourceStatuses
-                    .map((source) => `${source.sourceName}: ${source.status}`)
+                    .map(
+                      (source) =>
+                        `${source.sourceName}: ${source.status}`
+                    )
                     .join(' · ')
                 : 'No source status was returned.'}
             </p>
@@ -619,22 +723,31 @@ function BackupChecklist() {
                 <span>File Name</span>
                 <strong>{selectedFile.name}</strong>
               </div>
+
               <div>
                 <span>Source</span>
                 <strong>{selectedFile.source}</strong>
               </div>
+
               <div>
                 <span>Extension</span>
                 <strong>{selectedFile.extension}</strong>
               </div>
+
               <div>
                 <span>Size</span>
-                <strong>{formatFileSize(selectedFile.sizeBytes)}</strong>
+                <strong>
+                  {formatFileSize(selectedFile.sizeBytes, formatNumber)}
+                </strong>
               </div>
+
               <div>
                 <span>Last Modified</span>
-                <strong>{formatModifiedDate(selectedFile.modifiedAt)}</strong>
+                <strong>
+                  {formatModifiedDate(selectedFile.modifiedAt, formatDate)}
+                </strong>
               </div>
+
               <div>
                 <span>Status</span>
                 <strong>{selectedFile.status}</strong>
@@ -644,6 +757,7 @@ function BackupChecklist() {
             {additionalInfo.length > 0 && (
               <div className="checklist-additional-info">
                 <h3>Additional Information</h3>
+
                 <div className="history-detail-grid">
                   {additionalInfo.map(([key, value]) => (
                     <div key={key}>

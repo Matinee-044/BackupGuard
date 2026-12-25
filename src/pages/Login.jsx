@@ -12,8 +12,10 @@ import {
   Mail,
   CheckCircle2
 } from 'lucide-react'
+import { useLanguage } from '../i18n/language-context'
 
 export default function Login({ onLogin }) {
+  const { localizeTree } = useLanguage()
   const [mode, setMode] = useState('login')
 
   const [username, setUsername] = useState('')
@@ -105,7 +107,7 @@ export default function Login({ onLogin }) {
     })
   }
 
-  return (
+  return localizeTree(
     <div className="login-page">
 
       <div className="login-background">

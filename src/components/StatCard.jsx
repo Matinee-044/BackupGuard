@@ -1,4 +1,6 @@
 
+import { useLanguage } from '../i18n/language-context'
+
 export default function StatCard({
   title,
   value,
@@ -6,7 +8,9 @@ export default function StatCard({
   icon: Icon,
   color
 }) {
-  return (
+  const { localizeTree } = useLanguage()
+
+  return localizeTree(
     <div className="stat-card">
 
       <div className="stat-card-top">

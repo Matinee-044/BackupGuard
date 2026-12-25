@@ -1,24 +1,50 @@
 
 import { useState } from 'react'
-import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
+import Welcome from './pages/Welcome'
 
 export default function App() {
-  const [authenticatedUser, setAuthenticatedUser] = useState(null)
+  const [entered, setEntered] = useState(() => {
+    try {
+      return sessionStorage.getItem('backupguard_entered') === 'true'
+    } catch {
+      return false
+    }
+  })
 
-  // โหมดทดลองสำหรับออกแบบ Frontend
-  // ยังไม่ตรวจสอบ Session จาก Backend
+  function handleEnter() {
+    try {
+      sessionStorage.setItem('backupguard_entered', 'true')
+    } catch {
+      // The app can still be used when browser storage is unavailable.
+    }
+    setEntered(true)
+  }
 
-  if (!authenticatedUser) {
-    return (
-      <Login onLogin={setAuthenticatedUser} />
-    )
+  function handleSignOut() {
+    try {
+      sessionStorage.removeItem('backupguard_entered')
+      sessionStorage.removeItem('backupguard_active_menu')
+    } catch {
+      // Ignore storage restrictions and complete sign-out in memory.
+    }
+    setEntered(false)
+  }
+
+  const authenticatedUser = {
+    username: 'demo',
+    fullName: 'BackupGuard User',
+    email: ''
+  }
+
+  if (!entered) {
+    return <Welcome onEnter={handleEnter} />
   }
 
   return (
     <Dashboard
       account={authenticatedUser}
-      onSignOut={() => setAuthenticatedUser(null)}
+      onSignOut={handleSignOut}
     />
   )
 }

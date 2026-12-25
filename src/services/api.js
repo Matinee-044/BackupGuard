@@ -1,74 +1,104 @@
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/backup'
+).replace(/\/$/, '')
 
+const SOURCE_MANAGEMENT_URL = `${API_BASE_URL}/source-management`
 const pendingFileRequests = new Map()
 
-export async function getBackupStatus() {
-  const response = await fetch('/api/backup/status')
-
-  if (!response.ok) {
-    throw new Error('Cannot retrieve backup status')
-  }
-
-  const result = await response.json()
-
-  if (!result.success) {
-    throw new Error(result.message)
-  }
-
-  return result
-}
-
-async function fetchBackupFiles(url) {
+async function requestJson(url, options = {}) {
   let response
-
   try {
-    response = await fetch(url)
+    response = await fetch(url, {
+      ...options,
+      headers: {
+        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(options.headers || {}),
+      },
+    })
   } catch {
     throw new Error('Cannot connect to BackupGuard Backend.')
   }
 
   let result
-
   try {
     result = await response.json()
   } catch {
-    throw new Error('Backup Files API returned an invalid response.')
+    throw new Error('BackupGuard API returned an invalid response.')
   }
 
-  if (!response.ok) {
-    throw new Error(result.message || 'Cannot retrieve backup files.')
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || 'BackupGuard request failed.')
   }
-
-  if (!result.success) {
-    throw new Error(result.message || 'Cannot retrieve backup files.')
-  }
-
   return result
 }
 
-export function getBackupFiles(sourceId = '') {
+async function fetchBackupApi(endpoint, options = {}) {
+  return requestJson(`${API_BASE_URL}${endpoint}`, options)
+}
+
+export async function getBackupStatus() {
+  return fetchBackupApi('/status')
+}
+
+export async function getBackupSources() {
+  return fetchBackupApi('/sources')
+}
+
+export async function getBackupSourceConfigurations() {
+  return requestJson(SOURCE_MANAGEMENT_URL)
+}
+
+export async function createBackupSource(payload) {
+  return requestJson(SOURCE_MANAGEMENT_URL, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function updateBackupSource(id, payload) {
+  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  })
+}
+
+export async function deleteBackupSource(id) {
+  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function testBackupSource(id) {
+  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}/test`, {
+    method: 'POST',
+  })
+}
+export async function getDashboardSummary() {
+  return fetchBackupApi('/dashboard-summary')
+}
+
+export async function getBackupFiles(sourceId = '') {
   const query = sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : ''
-  const url = `/api/backup/files${query}`
-  const existingRequest = pendingFileRequests.get(url)
+  const url = `/files${query}`
+  if (pendingFileRequests.has(url)) return pendingFileRequests.get(url)
 
-  if (existingRequest) {
-    return existingRequest
-  }
-
-  const request = fetchBackupFiles(url)
+  const request = fetchBackupApi(url)
   pendingFileRequests.set(url, request)
+  try {
+    return await request
+  } finally {
+    if (pendingFileRequests.get(url) === request) pendingFileRequests.delete(url)
+  }
+}
 
-  request.then(
-    () => {
-      if (pendingFileRequests.get(url) === request) {
-        pendingFileRequests.delete(url)
-      }
-    },
-    () => {
-      if (pendingFileRequests.get(url) === request) {
-        pendingFileRequests.delete(url)
-      }
-    }
-  )
 
-  return request
+// The current backend exposes a full scan endpoint (/scan), not a per-source endpoint.
+// This function intentionally triggers a scan of every active source.
+export async function scanBackupSource(_sourceId) {
+  return fetchBackupApi('/scan', { method: 'POST' })
+}
+
+
+export async function getRestoreVerification() {
+  return fetchBackupApi('/restore-verification')
 }

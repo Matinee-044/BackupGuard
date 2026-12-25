@@ -21,11 +21,59 @@ function convertToGB(bytes) {
 }
 
 // ค้นหาไฟล์ Backup ภายในโฟลเดอร์
-async function readBackupFiles(directory) {
-
+// options.followSymbolicLinks = true สำหรับ Network Share
+async function readBackupFiles(directory, options = {}) {
   const results = []
 
+  const followSymbolicLinks =
+    options.followSymbolicLinks === true
+
+  let rootRealPath = null
+
+  // ป้องกันการอ่าน Directory ซ้ำ
+  const visitedDirectories = new Set()
+
+  if (followSymbolicLinks) {
+    rootRealPath = await fs.realpath(directory)
+  }
+
+  // ตรวจสอบว่า Path อยู่ภายใน Root ที่กำหนด
+  function assertInsideRoot(realPath) {
+    const relativePath = path.relative(
+      rootRealPath,
+      realPath
+    )
+
+    if (
+      relativePath === '..' ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath)
+    ) {
+      throw new Error(
+        `Path outside backup root: ${realPath}`
+      )
+    }
+  }
+
   async function scan(currentPath) {
+    let currentRealPath = currentPath
+
+    if (followSymbolicLinks) {
+      currentRealPath = await fs.realpath(currentPath)
+
+      assertInsideRoot(currentRealPath)
+
+      const directoryKey =
+        process.platform === 'win32'
+          ? currentRealPath.toLowerCase()
+          : currentRealPath
+
+      if (visitedDirectories.has(directoryKey)) {
+        return
+      }
+
+      visitedDirectories.add(directoryKey)
+    }
 
     const entries = await fs.readdir(
       currentPath,
@@ -33,44 +81,70 @@ async function readBackupFiles(directory) {
     )
 
     for (const entry of entries) {
-
       const fullPath = path.join(
         currentPath,
         entry.name
       )
 
-      // ข้าม Symbolic Link
-      if (entry.isSymbolicLink()) {
-        continue
+      let stats
+
+      if (followSymbolicLinks) {
+        // ตรวจสอบปลายทางของ Symbolic Link
+        if (entry.isSymbolicLink()) {
+          const targetPath = await fs.realpath(fullPath)
+
+          assertInsideRoot(targetPath)
+        }
+
+        // stat จะตรวจสอบประเภทของปลายทาง
+        stats = await fs.stat(fullPath)
+
+      } else {
+        // พฤติกรรมเดิมสำหรับ Source ทั่วไป
+        if (entry.isSymbolicLink()) {
+          continue
+        }
+
+        if (entry.isDirectory()) {
+          await scan(fullPath)
+          continue
+        }
+
+        if (!entry.isFile()) {
+          continue
+        }
+
+        stats = await fs.stat(fullPath)
       }
 
-      // ตรวจสอบโฟลเดอร์ย่อย
-      if (entry.isDirectory()) {
+      // ตรวจสอบ Directory
+      if (stats.isDirectory()) {
         await scan(fullPath)
         continue
       }
 
-      // ตรวจสอบเฉพาะไฟล์
-      if (entry.isFile()) {
-
-        const extension = path.extname(
-          entry.name
-        ).toLowerCase()
-
-        if (!BACKUP_EXTENSIONS.includes(extension)) {
-          continue
-        }
-
-        const stats = await fs.stat(fullPath)
-
-        results.push({
-          fileName: entry.name,
-          extension,
-          sizeBytes: stats.size,
-          sizeGB: convertToGB(stats.size),
-          modifiedAt: stats.mtime.toISOString()
-        })
+      // ข้ามรายการที่ไม่ใช่ไฟล์
+      if (!stats.isFile()) {
+        continue
       }
+
+      // ตรวจสอบนามสกุลไฟล์ Backup
+      const extension = path.extname(
+        entry.name
+      ).toLowerCase()
+
+      if (!BACKUP_EXTENSIONS.includes(extension)) {
+        continue
+      }
+
+      results.push({
+        fileName: entry.name,
+        filePath: fullPath,
+        extension,
+        sizeBytes: stats.size,
+        sizeGB: convertToGB(stats.size),
+        modifiedAt: stats.mtime.toISOString()
+      })
     }
   }
 
@@ -81,14 +155,12 @@ async function readBackupFiles(directory) {
 
 // สแกนไฟล์และสรุปผลสำหรับ Backup Source หนึ่งแหล่ง
 async function scanBackupFilesForSource(source) {
-
   const sourceInfo = {
     sourceId: source.id,
     sourceName: source.name
   }
 
   if (!source.path) {
-
     return {
       ...sourceInfo,
       status: 'NOT_CONFIGURED',
@@ -100,8 +172,12 @@ async function scanBackupFilesForSource(source) {
   }
 
   try {
-
-    const files = (await readBackupFiles(source.path)).map(file => ({
+    const files = (
+      await readBackupFiles(source.path, {
+        followSymbolicLinks:
+          source.followSymbolicLinks === true
+      })
+    ).map(file => ({
       ...file,
       sourceId: source.id,
       sourceName: source.name
@@ -121,8 +197,7 @@ async function scanBackupFilesForSource(source) {
       files
     }
 
-  } catch {
-
+  } catch (error) {
     return {
       ...sourceInfo,
       status: 'UNAVAILABLE',
@@ -130,18 +205,23 @@ async function scanBackupFilesForSource(source) {
       totalSizeBytes: 0,
       totalSizeGB: 0,
       files: [],
-      message: 'Cannot access backup location'
+      message: error.message || 'Cannot access backup location'
     }
   }
 }
 
 // สแกนและสรุปไฟล์ของ Backup Sources ที่ระบุ
 async function scanAllBackupFiles(sources) {
-
   const sourceResults = await Promise.all(
-    sources.map(source => scanBackupFilesForSource(source))
+    sources.map(source =>
+      scanBackupFilesForSource(source)
+    )
   )
-  const files = sourceResults.flatMap(source => source.files)
+
+  const files = sourceResults.flatMap(
+    source => source.files
+  )
+
   const totalSizeBytes = sourceResults.reduce(
     (sum, source) => sum + source.totalSizeBytes,
     0
@@ -153,21 +233,22 @@ async function scanAllBackupFiles(sources) {
     totalSizeBytes,
     totalSizeGB: convertToGB(totalSizeBytes),
     files,
-    sources: sourceResults.map((source) => ({
+    sources: sourceResults.map(source => ({
       sourceId: source.sourceId,
       sourceName: source.sourceName,
       status: source.status,
       fileCount: source.fileCount,
       totalSizeBytes: source.totalSizeBytes,
       totalSizeGB: source.totalSizeGB,
-      ...(source.message ? { message: source.message } : {})
+      ...(source.message
+        ? { message: source.message }
+        : {})
     }))
   }
 }
 
 // ตรวจสอบ Backup แต่ละแหล่ง
 async function scanBackupSource(source) {
-
   const baseResult = {
     id: source.id,
     name: source.name,
@@ -176,7 +257,6 @@ async function scanBackupSource(source) {
   }
 
   if (!source.path) {
-
     return {
       ...baseResult,
       status: 'NOT_CONFIGURED',
@@ -188,9 +268,12 @@ async function scanBackupSource(source) {
   }
 
   try {
-
     const files = await readBackupFiles(
-      source.path
+      source.path,
+      {
+        followSymbolicLinks:
+          source.followSymbolicLinks === true
+      }
     )
 
     const totalBytes = files.reduce(
@@ -214,8 +297,7 @@ async function scanBackupSource(source) {
       databaseCount: null
     }
 
-  } catch {
-
+  } catch (error) {
     return {
       ...baseResult,
       status: 'UNAVAILABLE',
@@ -223,14 +305,13 @@ async function scanBackupSource(source) {
       sizeGB: 0,
       latestBackup: null,
       databaseCount: null,
-      message: 'Cannot access backup location'
+      message: error.message || 'Cannot access backup location'
     }
   }
 }
 
 // ตรวจสอบ Backup ทุกแหล่ง
 async function scanAllSources(sources) {
-
   return Promise.all(
     sources.map(source =>
       scanBackupSource(source)
