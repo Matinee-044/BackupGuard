@@ -12,7 +12,7 @@ const DATABASE_TYPES = new Set(['MYSQL', 'SQL_SERVER', 'UNKNOWN'])
 
 const SOURCE_SELECT = `
   SELECT id, source_code, source_name, location, is_active,
-         storage_type, folder_path, database_type, description
+         storage_type, folder_path, database_type, description, onedrive_user
   FROM backup_sources
 `
 
@@ -45,7 +45,7 @@ function getStorageConfig(source) {
     folderPath = cleanText(source.location, 1000)
   }
 
-  return { storageType, folderPath }
+  return { storageType, folderPath, onedriveUser: cleanText(source.onedrive_user || (source.source_code === 'CLOUD' ? process.env.ONEDRIVE_USER : ''), 255) }
 }
 
 function validateStoragePath(storageType, folderPath) {
@@ -67,7 +67,7 @@ function validateStoragePath(storageType, folderPath) {
 }
 
 function mapSource(row) {
-  const { storageType, folderPath } = getStorageConfig(row)
+  const { storageType, folderPath, onedriveUser } = getStorageConfig(row)
 
   return {
     id: Number(row.id),
@@ -78,6 +78,7 @@ function mapSource(row) {
     location: row.location || '',
     storageType,
     folderPath,
+    onedriveUser,
     databaseType: row.database_type || 'UNKNOWN',
     description: row.description || '',
     isActive: parseBoolean(row.is_active, false) === true,
@@ -110,6 +111,7 @@ async function createSource(req, res) {
   const sourceName = cleanText(req.body?.sourceName, 100)
   const storageType = cleanText(req.body?.storageType, 20).toUpperCase()
   const folderPath = cleanText(req.body?.folderPath, 1000)
+  const onedriveUser = cleanText(req.body?.onedriveUser, 255).toLowerCase()
   const databaseType = cleanText(req.body?.databaseType || 'UNKNOWN', 30).toUpperCase()
   const description = cleanText(req.body?.description, 500)
 
@@ -119,7 +121,8 @@ async function createSource(req, res) {
     !sourceName ||
     !STORAGE_TYPES.has(storageType) ||
     !DATABASE_TYPES.has(databaseType) ||
-    validationError
+    validationError ||
+    (storageType === 'ONEDRIVE' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(onedriveUser))
   ) {
     return res.status(400).json({
       success: false,
@@ -133,8 +136,8 @@ async function createSource(req, res) {
     const inserted = await pool.query(`
       INSERT INTO backup_sources
         (source_code, source_name, location, is_active,
-         storage_type, folder_path, database_type, description)
-      VALUES ($1, $2, $3, TRUE, $4, $5, $6, $7)
+         storage_type, folder_path, database_type, description, onedrive_user)
+      VALUES ($1, $2, $3, TRUE, $4, $5, $6, $7, $8)
       RETURNING id
     `, [
       sourceCode,
@@ -144,6 +147,7 @@ async function createSource(req, res) {
       folderPath,
       databaseType,
       description || null,
+      storageType === 'ONEDRIVE' ? onedriveUser : null,
     ])
 
     const result = await pool.query(
@@ -178,6 +182,7 @@ async function updateSource(req, res) {
 
   const sourceName = cleanText(req.body?.sourceName, 100)
   const folderPath = cleanText(req.body?.folderPath, 1000)
+  const onedriveUser = cleanText(req.body?.onedriveUser, 255).toLowerCase()
   const description = cleanText(req.body?.description, 500)
   const databaseType = cleanText(req.body?.databaseType || 'UNKNOWN', 30).toUpperCase()
   const isActive = parseBoolean(req.body?.isActive, null)
@@ -191,7 +196,7 @@ async function updateSource(req, res) {
 
   try {
     const existing = await pool.query(
-      `SELECT id, source_code, storage_type, location
+      `SELECT id, source_code, storage_type, location, onedrive_user
        FROM backup_sources
        WHERE id = $1
        LIMIT 1`,
@@ -215,6 +220,10 @@ async function updateSource(req, res) {
         message: validationError,
       })
     }
+    const effectiveOneDriveUser = onedriveUser || (source.source_code === 'CLOUD' ? source.onedrive_user || process.env.ONEDRIVE_USER || '' : '')
+    if (storageType === 'ONEDRIVE' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(effectiveOneDriveUser)) {
+      return res.status(400).json({ success: false, message: 'กรุณาระบุอีเมล Microsoft 365 ของ OneDrive' })
+    }
 
     await pool.query(`
       UPDATE backup_sources
@@ -223,8 +232,9 @@ async function updateSource(req, res) {
           folder_path = $3,
           database_type = $4,
           description = $5,
-          is_active = $6
-      WHERE id = $7
+          is_active = $6,
+          onedrive_user = $7
+      WHERE id = $8
     `, [
       sourceName,
       storageType === 'ONEDRIVE' ? 'Microsoft OneDrive' : folderPath,
@@ -232,6 +242,7 @@ async function updateSource(req, res) {
       databaseType,
       description || null,
       isActive,
+      storageType === 'ONEDRIVE' ? effectiveOneDriveUser : null,
       id,
     ])
 
@@ -331,8 +342,10 @@ async function testSource(req, res) {
     if (validationError) throw new Error(validationError)
 
     if (storageType === 'ONEDRIVE') {
-      const folder = await inspectOneDriveFolder(folderPath)
-      const files = await getOneDriveBackupFiles(folderPath)
+      const onedriveUser = cleanText(source.onedrive_user || (source.source_code === 'CLOUD' ? process.env.ONEDRIVE_USER : ''), 255)
+      if (!onedriveUser) throw new Error('กรุณากำหนดอีเมล Microsoft 365 ให้ OneDrive Source นี้')
+      const folder = await inspectOneDriveFolder(folderPath, onedriveUser)
+      const files = await getOneDriveBackupFiles(folderPath, onedriveUser)
 
       return res.json({
         success: true,

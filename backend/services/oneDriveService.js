@@ -111,8 +111,8 @@ async function graphRequest(url) {
 /**
  * สร้าง URL สำหรับ OneDrive Folder
  */
-function getFolderUrl(folderOverride) {
-  const user = process.env.ONEDRIVE_USER;
+function getFolderUrl(folderOverride, userOverride) {
+  const user = String(userOverride || process.env.ONEDRIVE_USER || '').trim();
   const folder = String(folderOverride || process.env.ONEDRIVE_FOLDER || 'BACKUPSQL').replace(/^\/+|\/+$/g, '');
 
   if (!user) {
@@ -154,8 +154,8 @@ async function getAllPages(url) {
 /**
  * ตรวจสอบโฟลเดอร์ OneDrive
  */
-async function inspectOneDriveFolder(folderPath) {
-  const folderUrl = getFolderUrl(folderPath);
+async function inspectOneDriveFolder(folderPath, userOverride) {
+  const folderUrl = getFolderUrl(folderPath, userOverride);
 
   const folderInfo = await graphRequest(folderUrl);
 
@@ -189,8 +189,8 @@ async function inspectOneDriveFolder(folderPath) {
  * อ่านไฟล์ Backup ทั้งหมด
  * รองรับโฟลเดอร์ย่อยทุกระดับ
  */
-async function getOneDriveBackupFiles(folderPath) {
-  const user = process.env.ONEDRIVE_USER;
+async function getOneDriveBackupFiles(folderPath, userOverride) {
+  const user = String(userOverride || process.env.ONEDRIVE_USER || '').trim();
 
   if (!user) {
     throw new Error('Missing ONEDRIVE_USER in .env');
@@ -199,7 +199,7 @@ async function getOneDriveBackupFiles(folderPath) {
   const userPath = encodeURIComponent(user);
 
   // ตรวจสอบโฟลเดอร์หลัก
-  const folderInfo = await graphRequest(getFolderUrl(folderPath));
+  const folderInfo = await graphRequest(getFolderUrl(folderPath, user));
 
   if (!folderInfo.folder) {
     throw new Error(
@@ -295,10 +295,10 @@ async function getOneDriveBackupFiles(folderPath) {
 /**
  * ตรวจสอบการเชื่อมต่อและสรุปข้อมูล
  */
-async function testOneDriveConnection(folderPath) {
-  const inspection = await inspectOneDriveFolder(folderPath);
+async function testOneDriveConnection(folderPath, userOverride) {
+  const inspection = await inspectOneDriveFolder(folderPath, userOverride);
 
-  const files = await getOneDriveBackupFiles(folderPath);
+  const files = await getOneDriveBackupFiles(folderPath, userOverride);
 
   return {
     connected: true,

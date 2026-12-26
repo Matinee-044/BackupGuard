@@ -1840,6 +1840,7 @@ router.get('/restore-verification', async (req, res) => {
         bs.source_name AS "sourceName",
         bs.storage_type AS "storageType",
         bs.folder_path AS "folderPath",
+        bs.onedrive_user AS "onedriveUser",
         bs.location,
         latest.scan_id AS "scanId",
         latest.scan_result_id AS "scanResultId",
@@ -1889,6 +1890,7 @@ router.get('/restore-verification', async (req, res) => {
             row.sourceId === 'HQ-SHARE' ? 'NETWORK' : ''
           )).trim().toUpperCase(),
           folderPath: String(row.folderPath || '').trim(),
+          onedriveUser: String(row.onedriveUser || (row.sourceId === 'CLOUD' ? process.env.ONEDRIVE_USER || '' : '')).trim(),
           location: String(row.location || '').trim(),
           files: []
         })
@@ -1909,25 +1911,21 @@ router.get('/restore-verification', async (req, res) => {
     const liveFilesBySource = new Map()
     const sourceErrors = new Map()
 
-    // OneDrive inventory is read-only. The existing service reads the configured
-    // ONEDRIVE_FOLDER and returns relativePath + size for each supported backup file.
+    // Read each OneDrive account/folder independently; never reuse another source's inventory.
     const oneDriveSources = sources.filter(source => source.storageType === 'ONEDRIVE')
-    if (oneDriveSources.length) {
+    for (const source of oneDriveSources) {
       try {
-        const liveOneDriveFiles = await getOneDriveBackupFiles()
-        const liveMap = new Map(
+        const account = source.onedriveUser || (source.sourceId === 'CLOUD' ? process.env.ONEDRIVE_USER : '')
+        if (!account) throw new Error('OneDrive account is not configured for this source.')
+        const liveOneDriveFiles = await getOneDriveBackupFiles(source.folderPath, account)
+        liveFilesBySource.set(String(source.sourceDbId), new Map(
           liveOneDriveFiles.map(file => [
             normalizeRestorePath(file.relativePath),
             Number(file.size || 0)
           ])
-        )
-        for (const source of oneDriveSources) {
-          liveFilesBySource.set(String(source.sourceDbId), liveMap)
-        }
+        ))
       } catch (error) {
-        for (const source of oneDriveSources) {
-          sourceErrors.set(String(source.sourceDbId), error.message || 'Unable to access OneDrive')
-        }
+        sourceErrors.set(String(source.sourceDbId), error.message || 'Unable to access OneDrive')
       }
     }
 
@@ -2062,6 +2060,7 @@ scanId = scanInsert.rows[0].id
      source_name,
      storage_type,
      folder_path,
+     onedrive_user,
      location
    FROM backup_sources
    WHERE is_active = TRUE
@@ -2110,7 +2109,9 @@ const databaseSources = databaseSourcesResult.rows
 
         let files
         if (storageType === 'ONEDRIVE') {
-          const oneDriveFiles = await getOneDriveBackupFiles(folderPath)
+          const onedriveUser = String(source.onedrive_user || (sourceId === 'CLOUD' ? process.env.ONEDRIVE_USER || '' : '')).trim()
+          if (!onedriveUser) throw new Error(`Source ${sourceId} has no Microsoft 365 account configured.`)
+          const oneDriveFiles = await getOneDriveBackupFiles(folderPath, onedriveUser)
           files = oneDriveFiles.map((file) => ({
             fileName: file.name,
             filePath: file.relativePath,
