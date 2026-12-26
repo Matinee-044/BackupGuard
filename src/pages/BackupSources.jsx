@@ -15,7 +15,7 @@ import {
 import { useLanguage } from '../i18n/language-context'
 
 const EMPTY_DRAFT = {
-  sourceName: '', storageType: 'NETWORK', folderPath: '',
+  sourceName: '', storageType: 'NETWORK', folderPath: '', onedriveUser: '',
   databaseType: 'UNKNOWN', description: '',
 }
 
@@ -133,6 +133,7 @@ export default function BackupSources() {
       sourceName: source.sourceName,
       storageType: source.storageType,
       folderPath: source.folderPath || '',
+      onedriveUser: source.onedriveUser || '',
       databaseType: source.databaseType || 'UNKNOWN',
       description: source.description || '',
       isActive: source.isActive,
@@ -149,6 +150,10 @@ export default function BackupSources() {
   async function handleSave(event) {
     event.preventDefault()
     setFormError('')
+    if (draft.storageType === 'ONEDRIVE' && !draft.onedriveUser.trim()) {
+      setFormError('กรุณากรอกอีเมล Microsoft 365 ที่เป็นเจ้าของ OneDrive')
+      return
+    }
     if (!draft.sourceName.trim() || !draft.folderPath.trim()) {
       setFormError('กรุณากรอกชื่อ Source และ Folder/Path')
       return
@@ -159,6 +164,7 @@ export default function BackupSources() {
         sourceName: draft.sourceName.trim(),
         storageType: draft.storageType,
         folderPath: draft.folderPath.trim(),
+        onedriveUser: draft.storageType === 'ONEDRIVE' ? draft.onedriveUser.trim() : '',
         databaseType: draft.databaseType,
         description: draft.description.trim(),
         ...(editingSource ? { isActive: draft.isActive } : {}),
@@ -311,6 +317,7 @@ export default function BackupSources() {
                 <p className="source-type">{source.type} · {source.databaseType || 'UNKNOWN'}</p>
                 <div className="source-location"><MapPin size={15}/><span>{source.storageType === 'ONEDRIVE' ? 'Microsoft OneDrive' : 'Network / Local Disk'}</span></div>
                 <div className="source-path"><span>Folder/Path:</span><strong>{source.folderPath || 'Not specified'}</strong></div>
+                 {source.storageType === 'ONEDRIVE' && source.onedriveUser && <div className="source-path"><span>Microsoft 365:</span><strong>{source.onedriveUser}</strong></div>}
                 <p className="source-description">{source.message || source.description || `Source code: ${source.sourceCode}`}</p>
                 <div className="source-card-footer">
                   <span>{['FOUND', 'EMPTY'].includes(source.status) ? <CheckCircle2 size={14}/> : <CircleAlert size={14}/>} {source.isActive ? (['FOUND', 'EMPTY'].includes(source.status) ? (source.lastTestedAt ? 'Connection test passed' : 'Backend scan available') : 'Check source connection') : 'Disabled — excluded from scans'}</span>
@@ -350,7 +357,8 @@ export default function BackupSources() {
             <form onSubmit={handleSave}>
               <div className="settings-field"><label htmlFor="source-name">Source Name</label><input id="source-name" value={draft.sourceName} onChange={(e) => setDraft((d) => ({ ...d, sourceName: e.target.value }))} placeholder="เช่น Finance SQL Backup" required maxLength={120}/></div>
               <div className="settings-field"><label htmlFor="source-storage">Storage Type</label><select id="source-storage" value={draft.storageType} onChange={(e) => setDraft((d) => ({ ...d, storageType: e.target.value, folderPath: '' }))} disabled={Boolean(editingSource)}><option value="NETWORK">Hard Disk / Network Share</option><option value="ONEDRIVE">OneDrive</option></select></div>
-              <div className="settings-field"><label htmlFor="source-path">{draft.storageType === 'ONEDRIVE' ? 'OneDrive Folder Path' : 'Folder Path / UNC Path'}</label><input id="source-path" value={draft.folderPath} onChange={(e) => setDraft((d) => ({ ...d, folderPath: e.target.value }))} placeholder={draft.storageType === 'ONEDRIVE' ? 'เช่น BACKUPSQL หรือ Department/SQL' : String.raw`เช่น \192.168.1.10\backup หรือ D:\Backup`} required/><small>{draft.storageType === 'ONEDRIVE' ? 'ระบุ path ภายใน OneDrive ของบัญชีที่ตั้งค่าใน Backend ไม่ต้องใส่ URL' : 'Backend ต้องรันบนเครื่องที่มีสิทธิ์อ่านโฟลเดอร์นี้'}</small></div>
+              {draft.storageType === 'ONEDRIVE' && <div className="settings-field"><label htmlFor="source-onedrive-user">Microsoft 365 Account</label><input id="source-onedrive-user" type="email" value={draft.onedriveUser} onChange={(e) => setDraft((d) => ({ ...d, onedriveUser: e.target.value }))} placeholder="เช่น user@southlandholding.com" required autoComplete="off"/><small>บัญชี Microsoft 365 ที่เป็นเจ้าของ OneDrive และได้รับสิทธิ์จากผู้ดูแลระบบแล้ว</small></div>}
+              <div className="settings-field"><label htmlFor="source-path">{draft.storageType === 'ONEDRIVE' ? 'OneDrive Folder Path' : 'Folder Path / UNC Path'}</label><input id="source-path" value={draft.folderPath} onChange={(e) => setDraft((d) => ({ ...d, folderPath: e.target.value }))} placeholder={draft.storageType === 'ONEDRIVE' ? 'เช่น BACKUPSQL หรือ Department/SQL' : String.raw`เช่น \192.168.1.10\backup หรือ D:\Backup`} required/><small>{draft.storageType === 'ONEDRIVE' ? 'ระบุ path ภายใน OneDrive ของบัญชีที่กรอกด้านบน ไม่ต้องใส่ URL' : 'Backend ต้องรันบนเครื่องที่มีสิทธิ์อ่านโฟลเดอร์นี้'}</small></div>
               <div className="settings-field"><label htmlFor="source-db-type">Database Type</label><select id="source-db-type" value={draft.databaseType} onChange={(e) => setDraft((d) => ({ ...d, databaseType: e.target.value }))}><option value="UNKNOWN">Not specified / Mixed</option><option value="MYSQL">MySQL</option><option value="SQL_SERVER">SQL Server</option></select></div>
               <div className="settings-field"><label htmlFor="source-description">Description (optional)</label><input id="source-description" value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} placeholder="รายละเอียดของแหล่ง Backup" maxLength={500}/></div>
               {editingSource && <label className="source-active-toggle"><input type="checkbox" checked={Boolean(draft.isActive)} onChange={(e) => setDraft((d) => ({ ...d, isActive: e.target.checked }))}/> เปิดใช้งาน Source นี้ (ปิดแล้วจะไม่ถูกรวมในการ Scan รอบใหม่)</label>}
