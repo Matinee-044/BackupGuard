@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { getBackupFiles } from '../services/api'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 const emptyList = []
 const statuses = ['FOUND', 'EMPTY', 'NOT_CONFIGURED', 'UNAVAILABLE', 'NOT_SCANNED']
@@ -152,9 +153,9 @@ function formatModifiedDate(value, formatDate) {
     return '—'
   }
 
-  const date = new Date(value)
+  const date = parseApiDate(value)
 
-  if (Number.isNaN(date.getTime())) {
+  if (!date) {
     return '—'
   }
 
@@ -170,9 +171,8 @@ function getModifiedTimestamp(value) {
     return null
   }
 
-  const timestamp = new Date(value).getTime()
-
-  return Number.isNaN(timestamp) ? null : timestamp
+  const date = parseApiDate(value)
+  return date ? date.getTime() : null
 }
 
 function formatDetailLabel(value) {
@@ -315,10 +315,6 @@ function BackupChecklist() {
     pageStartIndex + pageSize
   )
 
-  useEffect(() => {
-    setCurrentPage(1)
-  }, [search, selectedSourceId, selectedStatus, sortDirection])
-
   const foundSources = sourceStatuses.filter(
     (source) => source.status === 'FOUND'
   ).length
@@ -350,17 +346,19 @@ function BackupChecklist() {
   }, [selectedFile])
 
   function clearFilters() {
-    setSearch('')
-    setSelectedSourceId('')
-    setSelectedStatus('All Status')
-    setSelectedFile(null)
-  }
+  setSearch('')
+  setSelectedSourceId('')
+  setSelectedStatus('All Status')
+  setSelectedFile(null)
+  setCurrentPage(1)
+}
 
   function toggleSortDirection() {
-    setSortDirection((current) =>
-      current === 'desc' ? 'asc' : 'desc'
-    )
-  }
+  setSortDirection((current) =>
+    current === 'desc' ? 'asc' : 'desc'
+  )
+  setCurrentPage(1)
+}
 
 
   const additionalInfo =
@@ -431,8 +429,9 @@ function BackupChecklist() {
               placeholder="Search file name or source..."
               value={search}
               onChange={(event) => {
-                setSearch(event.target.value)
-                          }}
+  setSearch(event.target.value)
+  setCurrentPage(1)
+}}
               aria-label="Search files by name or source"
             />
           </div>
@@ -442,9 +441,10 @@ function BackupChecklist() {
             <select
               value={selectedSourceId}
               onChange={(event) => {
-                setSelectedSourceId(event.target.value)
-                setSelectedFile(null)
-                          }}
+  setSelectedSourceId(event.target.value)
+  setSelectedFile(null)
+  setCurrentPage(1)
+}}
               aria-label="Filter by backup source"
             >
               <option value="">All Sources</option>
@@ -460,7 +460,10 @@ function BackupChecklist() {
           <div className="checklist-filter">
             <select
               value={selectedStatus}
-              onChange={(event) => setSelectedStatus(event.target.value)}
+              onChange={(event) => {
+  setSelectedStatus(event.target.value)
+  setCurrentPage(1)
+}}
               aria-label="Filter by source status"
             >
               <option>All Status</option>

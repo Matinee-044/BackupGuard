@@ -92,10 +92,13 @@ export async function getBackupFiles(sourceId = '') {
 }
 
 
-// The current backend exposes a full scan endpoint (/scan), not a per-source endpoint.
-// This function intentionally triggers a scan of every active source.
-export async function scanBackupSource(_sourceId) {
-  return fetchBackupApi('/scan', { method: 'POST' })
+// Scan only the requested Backup Source. When sourceId is omitted (e.g. by
+// the scheduler), the backend keeps its existing all-active-sources behavior.
+export async function scanBackupSource(sourceId) {
+  return fetchBackupApi('/scan', {
+    method: 'POST',
+    body: JSON.stringify(sourceId ? { sourceId } : {}),
+  })
 }
 
 

@@ -77,7 +77,8 @@ async function requestNewToken() {
     tokenExpiresAt = 0
 
     throw new Error(
-      `Unable to obtain access token: ${error.response?.status || error.message}`
+      `Unable to obtain access token: ${error.response?.status || error.message}`,
+      { cause: error }
     )
   }
 }

@@ -29,20 +29,75 @@ test('GET /api/backup/files combines the latest completed scan for each source',
     if (sql.includes('SELECT id, started_at AS "checkedAt"')) {
       return { rows: [{ id: 64, checkedAt: new Date('2026-12-23T04:37:39.685Z') }] }
     }
-    if (sql.includes('FROM backup_sources bs') && sql.includes('LEFT JOIN LATERAL')) {
-      return { rows: [
-        { sourceId: 'CLOUD', sourceName: 'Cloud Backup', location: 'OneDrive', scanResultId: 630, scanStatus: 'Success', storedFileCount: '324', storedSizeBytes: '1000', latestBackup: new Date('2026-12-20T22:44:08Z') },
-        { sourceId: 'HQ-SHARE', sourceName: 'HQ Backup Share', location: '\\\\172.19.20.41\\backupsql', scanResultId: 631, scanStatus: 'Success', storedFileCount: '324', storedSizeBytes: '2000', latestBackup: new Date('2026-12-20T22:44:08Z') },
-        { sourceId: 'CUSTOM-DDECB5739D0F', sourceName: 'BackupGuard Test', location: 'C:\\BackupGuard-Test', scanResultId: 640, scanStatus: 'Success', storedFileCount: '7', storedSizeBytes: '300', latestBackup: new Date('2026-12-23T04:15:09Z') }
-      ] }
-    }
-    if (sql.includes('INNER JOIN LATERAL') && sql.includes('latest_result')) {
-      return { rows: [
-        { fileName: 'cloud.bak', sizeBytes: '1000', modifiedAt: new Date('2026-12-20T22:44:08Z'), sourceId: 'CLOUD', sourceName: 'Cloud Backup' },
-        { fileName: 'hq.bak', sizeBytes: '2000', modifiedAt: new Date('2026-12-20T22:44:08Z'), sourceId: 'HQ-SHARE', sourceName: 'HQ Backup Share' },
-        { fileName: 'test.bak', sizeBytes: '300', modifiedAt: new Date('2026-12-23T04:15:09Z'), sourceId: 'CUSTOM-DDECB5739D0F', sourceName: 'BackupGuard Test' }
-      ] }
-    }
+    if (
+  sql.includes('FROM backup_sources bs') &&
+  sql.includes('LEFT JOIN backup_scan_results')
+) {
+  return {
+    rows: [
+      {
+        sourceId: 'CLOUD',
+        sourceName: 'Cloud Backup',
+        location: 'OneDrive',
+        scanResultId: 630,
+        scanStatus: 'Success',
+        storedFileCount: '324',
+        storedSizeBytes: '1000',
+        latestBackup: new Date('2026-12-20T22:44:08Z')
+      },
+      {
+        sourceId: 'HQ-SHARE',
+        sourceName: 'HQ Backup Share',
+        location: '\\\\172.19.20.41\\backupsql',
+        scanResultId: 631,
+        scanStatus: 'Success',
+        storedFileCount: '324',
+        storedSizeBytes: '2000',
+        latestBackup: new Date('2026-12-20T22:44:08Z')
+      },
+      {
+        sourceId: 'CUSTOM-DDECB5739D0F',
+        sourceName: 'BackupGuard Test',
+        location: 'C:\\BackupGuard-Test',
+        scanResultId: 640,
+        scanStatus: 'Success',
+        storedFileCount: '7',
+        storedSizeBytes: '300',
+        latestBackup: new Date('2026-12-23T04:15:09Z')
+      }
+    ]
+  }
+}
+    if (
+  sql.includes('FROM backup_files bf') &&
+  sql.includes('INNER JOIN backup_scan_results sr')
+) {
+  return {
+    rows: [
+      {
+        fileName: 'cloud.bak',
+        sizeBytes: '1000',
+        modifiedAt: new Date('2026-12-20T22:44:08Z'),
+        sourceId: 'CLOUD',
+        sourceName: 'Cloud Backup'
+      },
+      {
+        fileName: 'hq.bak',
+        sizeBytes: '2000',
+        modifiedAt: new Date('2026-12-20T22:44:08Z'),
+        sourceId: 'HQ-SHARE',
+        sourceName: 'HQ Backup Share'
+      },
+      {
+        fileName: 'test.bak',
+        sizeBytes: '300',
+        modifiedAt: new Date('2026-12-23T04:15:09Z'),
+        sourceId: 'CUSTOM-DDECB5739D0F',
+        sourceName: 'BackupGuard Test'
+      }
+    ]
+  }
+}
     throw new Error(`Unexpected query: ${sql}`)
   }
 
@@ -58,8 +113,12 @@ test('GET /api/backup/files combines the latest completed scan for each source',
     assert.equal(response.body.data.fileCount, 3)
     assert.deepEqual(response.body.data.sources.map((source) => source.status), ['FOUND', 'FOUND', 'FOUND'])
     assert.deepEqual(response.body.data.files.map((file) => file.sourceId), ['CLOUD', 'HQ-SHARE', 'CUSTOM-DDECB5739D0F'])
-    assert.ok(queries.some(({ sql }) => sql.includes('LEFT JOIN LATERAL')))
-    assert.ok(queries.some(({ sql }) => sql.includes('INNER JOIN LATERAL')))
+    assert.ok(queries.some(({ sql }) =>
+  sql.includes('LEFT JOIN backup_scan_results')
+))
+assert.ok(queries.some(({ sql }) =>
+  sql.includes('INNER JOIN backup_scan_results sr')
+))
   } finally {
     pool.query = originalQuery
     if (server.listening) await new Promise((resolve) => server.close(resolve))

@@ -56,12 +56,10 @@ async function readBackupFiles(directory, options = {}) {
   }
 
   async function scan(currentPath) {
-    let currentRealPath = currentPath
+  if (followSymbolicLinks) {
+    const currentRealPath = await fs.realpath(currentPath)
 
-    if (followSymbolicLinks) {
-      currentRealPath = await fs.realpath(currentPath)
-
-      assertInsideRoot(currentRealPath)
+    assertInsideRoot(currentRealPath)
 
       const directoryKey =
         process.platform === 'win32'

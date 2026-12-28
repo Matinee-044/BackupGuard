@@ -1,6 +1,5 @@
 
 const express = require('express')
-const fs = require('fs/promises')
 const path = require('path')
 const router = express.Router()
 
@@ -776,16 +775,16 @@ router.get('/dashboard-history', async (req, res) => {
     const [rows] = await executeRows(`
       WITH ranked_daily_results AS (
         SELECT
-          sr.id AS \"scanResultId\",
-          s.id AS \"scanId\",
-          s.started_at AS \"startedAt\",
-          s.completed_at AS \"endedAt\",
-          EXTRACT(EPOCH FROM (s.completed_at - s.started_at)) AS \"durationSeconds\",
-          s.scan_status AS \"overallStatus\",
-          sr.scan_status AS \"resultStatus\",
-          sr.file_count AS \"totalFiles\",
-          sr.error_message AS \"errorMessage\",
-          bs.source_code AS \"sourceId\",
+          sr.id AS "scanResultId",
+          s.id AS "scanId",
+          s.started_at AS "startedAt",
+          s.completed_at AS "endedAt",
+          EXTRACT(EPOCH FROM (s.completed_at - s.started_at)) AS "durationSeconds",
+          s.scan_status AS "overallStatus",
+          sr.scan_status AS "resultStatus",
+          sr.file_count AS "totalFiles",
+          sr.error_message AS "errorMessage",
+          bs.source_code AS "sourceId",
           bs.source_name AS source,
           ROW_NUMBER() OVER (
             PARTITION BY s.started_at::date, sr.source_id
@@ -800,16 +799,16 @@ router.get('/dashboard-history', async (req, res) => {
           AND s.completed_at IS NOT NULL
       )
       SELECT
-        \"scanResultId\",
-        \"scanId\",
-        \"startedAt\",
-        \"endedAt\",
-        \"durationSeconds\",
-        \"overallStatus\",
-        \"resultStatus\",
-        \"totalFiles\",
-        \"errorMessage\",
-        \"sourceId\",
+        "scanResultId",
+        "scanId",
+        "startedAt",
+        "endedAt",
+        "durationSeconds",
+        "overallStatus",
+        "resultStatus",
+        "totalFiles",
+        "errorMessage",
+        "sourceId",
         source
       FROM ranked_daily_results
       WHERE daily_rank = 1
@@ -1325,7 +1324,7 @@ router.get('/reports', async (req, res) => {
         s.id AS "scanId",
         s.started_at AS "startedAt",
         s.completed_at AS "endedAt",
-        EXTRACT(EPOCH FROM (COALESCE(s.completed_at, NOW()) - s.started_at)) AS "durationSeconds",
+        EXTRACT(EPOCH FROM (s.completed_at - s.started_at)) AS "durationSeconds",
         s.scan_status AS "overallStatus",
         sr.scan_status AS "sourceResultStatus",
         sr.file_count AS "totalFiles",
@@ -1426,8 +1425,8 @@ router.get('/reports/:id', async (req, res) => {
     const [rows] = await executeRows(`
       SELECT
         sr.id AS "scanResultId",
-        s.id AS "scanId",
-        s.started_at AS "startedAt",
+s.id AS "scanId",
+s.started_at AS "startedAt",
         s.completed_at AS "endedAt",
         EXTRACT(EPOCH FROM (COALESCE(s.completed_at, NOW()) - s.started_at)) AS "durationSeconds",
         s.scan_status AS "overallStatus",
@@ -1645,6 +1644,7 @@ router.get('/size-monitoring/checks', async (req, res) => {
         checks.change_vs_avg7_pct AS "changeVsAvg7Pct",
         checks.previous_status AS "previousStatus",
         checks.average_status AS "averageStatus",
+        TO_CHAR(scans.started_at, 'YYYY-MM-DD') AS "scanDate",
         checks.checked_at AS "checkedAt",
         scans.id AS "scanId",
         scans.started_at AS "scannedAt"
@@ -1659,7 +1659,80 @@ router.get('/size-monitoring/checks', async (req, res) => {
       ORDER BY scans.started_at DESC, checks.id DESC
       LIMIT ? OFFSET ?
     `, [...params, pagination.limit, pagination.offset])
-    const checks = await addLastModifiedAtToChecks(rows)
+    // Count distinct historical scan days per source/group from successful scans.
+    // Use nested Maps (source -> date -> group) to avoid composite-key collisions
+    // and select exactly one, newest successful scan result per source/day.
+    const sourceIds = [...new Set(rows.map((row) => String(row.sourceId)))]
+    const scanDates = rows.map((row) => row.scanDate).filter(Boolean).sort()
+    const historyBySourceDay = new Map()
+
+    if (sourceIds.length && scanDates.length) {
+      const historyRows = (
+        await pool.query(
+          `SELECT
+             sr.source_id AS "sourceId",
+             sr.id AS "scanResultId",
+             TO_CHAR(s.started_at, 'YYYY-MM-DD') AS "scanDate",
+             bf.file_name AS "fileName",
+             bf.file_path AS "filePath",
+             bf.size_bytes AS "sizeBytes"
+           FROM backup_scan_results sr
+           INNER JOIN backup_scans s
+             ON s.id = sr.scan_id
+           INNER JOIN backup_files bf
+             ON bf.scan_result_id = sr.id
+           WHERE sr.source_id = ANY($1::int[])
+             AND sr.scan_status = 'Success'
+             AND s.completed_at IS NOT NULL
+             AND s.started_at::date >= $2::date - INTERVAL '7 days'
+             AND s.started_at::date < $3::date
+           ORDER BY sr.source_id, s.started_at DESC, sr.id DESC, bf.id ASC`,
+          [sourceIds.map(Number), scanDates[0], scanDates[scanDates.length - 1]]
+        )
+      ).rows
+
+      for (const history of historyRows) {
+        const sourceKey = String(history.sourceId)
+        const dateKey = String(history.scanDate).slice(0, 10)
+        let sourceDays = historyBySourceDay.get(sourceKey)
+        if (!sourceDays) {
+          sourceDays = new Map()
+          historyBySourceDay.set(sourceKey, sourceDays)
+        }
+
+        let day = sourceDays.get(dateKey)
+        if (!day) {
+          day = { scanResultId: String(history.scanResultId), groups: new Set() }
+          sourceDays.set(dateKey, day)
+        }
+
+        // Rows are newest-first, so only files from the newest successful scan
+        // result for that source/day are counted.
+        if (day.scanResultId !== String(history.scanResultId)) continue
+        if (!history.fileName || !history.filePath || history.sizeBytes === null) continue
+
+        day.groups.add(buildGroupKey(history.filePath, history.fileName))
+        day.groups.add(buildLegacyGroupKey(history.filePath, history.fileName))
+      }
+    }
+
+    const checks = rows.map((row) => {
+      const currentDate = row.scanDate
+      let sampleDays = 0
+      const sourceDays = historyBySourceDay.get(String(row.sourceId))
+      if (currentDate && sourceDays) {
+        const current = new Date(`${String(currentDate).slice(0, 10)}T00:00:00.000Z`)
+        for (let daysAgo = 1; daysAgo <= 7; daysAgo += 1) {
+          const date = new Date(current.getTime() - daysAgo * 86400000)
+            .toISOString()
+            .slice(0, 10)
+          const day = sourceDays.get(date)
+          if (day?.groups.has(row.groupKey)) sampleDays += 1
+        }
+      }
+      return { ...row, averageSampleDays: sampleDays }
+    })
+    const checksWithLastModified = await addLastModifiedAtToChecks(checks)
 
     const summary = summaryRows[0]
 
@@ -1675,7 +1748,7 @@ router.get('/size-monitoring/checks', async (req, res) => {
       latestScan,
       scanOptions,
       sourceOptions: [...sourceOptionsByCode.values()],
-      data: checks
+      data: checksWithLastModified
     })
   } catch (error) {
     console.error('BACKUP SIZE CHECKS API ERROR:', error)
@@ -2042,32 +2115,56 @@ router.post('/scan', acquireBackupScanLock, async (req, res) => {
     console.log('Starting BackupGuard scan...')
     console.log('====================================')
 
-    // 1. สร้างรายการ Scan ใหม่
-    const scanInsert = await pool.query(
-  `INSERT INTO backup_scans
-    (started_at, scan_status, total_files, total_size_bytes)
-   VALUES (NOW(), 'Running', 0, 0)
-   RETURNING id`
-)
+        // 1. ตรวจสอบ Source ที่ต้องการสแกน
+    const requestedSourceId = req.body?.sourceId
+      ? String(req.body.sourceId).trim()
+      : null
 
-scanId = scanInsert.rows[0].id
+    if (
+      requestedSourceId &&
+      !/^[A-Z0-9-]{1,80}$/.test(requestedSourceId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid Backup Source ID',
+      })
+    }
 
-    // 2. อ่าน Source ที่เปิดใช้งานจาก MySQL (ไม่ผูกกับรหัสตายตัว)
+    // 2. อ่านเฉพาะ Source ที่ร้องขอ หรือทุก Source หากไม่ได้ระบุ
     const databaseSourcesResult = await pool.query(
-  `SELECT
-     id,
-     source_code,
-     source_name,
-     storage_type,
-     folder_path,
-     onedrive_user,
-     location
-   FROM backup_sources
-   WHERE is_active = TRUE
-   ORDER BY id`
-)
+      `SELECT
+         id,
+         source_code,
+         source_name,
+         storage_type,
+         folder_path,
+         onedrive_user,
+         location
+       FROM backup_sources
+       WHERE is_active = TRUE
+         AND ($1::text IS NULL OR source_code = $1)
+       ORDER BY id`,
+      [requestedSourceId]
+    )
 
-const databaseSources = databaseSourcesResult.rows
+    const databaseSources = databaseSourcesResult.rows
+
+    if (requestedSourceId && databaseSources.length === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Backup Source not found or inactive',
+      })
+    }
+
+    // 3. สร้างรายการ Scan หลังจากตรวจสอบ Source แล้ว
+    const scanInsert = await pool.query(
+      `INSERT INTO backup_scans
+        (started_at, scan_status, total_files, total_size_bytes)
+       VALUES (NOW(), 'Running', 0, 0)
+       RETURNING id`
+    )
+
+    scanId = scanInsert.rows[0].id
 
     const sourceIds = new Map(databaseSources.map((source) => [
       source.source_code, Number(source.id)

@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { translations } from './translations'
 import { LanguageContext } from './language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 const LANGUAGE_STORAGE_KEY = 'backupGuard.language'
 const localeByLanguage = {
@@ -50,6 +51,7 @@ function translateDynamicText(value, language) {
     [/^Download is unavailable for (.+): the Backend API provides file metadata only\.$/, 'ไม่สามารถดาวน์โหลด $1 ได้: Backend API ให้บริการเฉพาะข้อมูลเมตาของไฟล์'],
     [/^HTTP Error (\d+)$/, 'ข้อผิดพลาด HTTP $1'],
     [/^Server returned (\d+)$/, 'เซิร์ฟเวอร์ตอบกลับสถานะ $1'],
+    [/^(\d+)\/7 scan days used \(minimum 3\)$/, '$1/7 วันที่ใช้คำนวณ (ขั้นต่ำ 3 วัน)'],
   ]
 
   for (const [pattern, replacement] of patterns) {
@@ -164,14 +166,14 @@ export function LanguageProvider({ children }) {
       let date
       if (value instanceof Date) {
         date = value
-      } else if (typeof value === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(value)) {
+      } else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
         const [year, month, day] = value.split('-').map(Number)
         date = new Date(Date.UTC(year, month - 1, day, 12, 0, 0))
       } else {
-        date = new Date(value)
+        date = parseApiDate(value)
       }
 
-      if (Number.isNaN(date.getTime())) return String(value)
+      if (!date || Number.isNaN(date.getTime())) return String(value)
 
       const dateOptions = options.dateStyle || options.timeStyle
         ? {}

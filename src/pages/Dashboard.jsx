@@ -25,6 +25,7 @@ import Reports from './Reports'
 import Settings from './Settings'
 import { getDashboardSummary } from '../services/api'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 function normalizeDashboardResponse(response) {
   const data = response?.data
@@ -63,7 +64,7 @@ function getSourceStatusClass(status) {
 }
 
 function Dashboard({ account, onSignOut }) {
-  const { localizeTree, formatNumber } = useLanguage()
+  const { localizeTree, formatNumber, formatDate } = useLanguage()
 
   const [activeMenu, setActiveMenu] = useState('Dashboard')
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false)
@@ -454,9 +455,7 @@ useEffect(() => {
                               : requestState.error
                                 ? '—'
                                 : sourceStatus?.lastScanAt
-                                  ? new Date(
-                                      sourceStatus.lastScanAt
-                                    ).toLocaleString('th-TH', {
+                                  ? formatDate(parseApiDate(sourceStatus.lastScanAt), {
                                       dateStyle: 'short',
                                       timeStyle: 'short',
                                     })
@@ -521,7 +520,7 @@ useEffect(() => {
           </strong>
           <span style={{ fontSize: '12px', color: '#8a94a6' }}>
             {item.startedAt
-              ? new Date(item.startedAt).toLocaleString('th-TH')
+              ? formatDate(parseApiDate(item.startedAt), { dateStyle: 'short', timeStyle: 'medium' })
               : '—'}
           </span>
           <div style={{ fontSize: '12px', color: '#8a94a6', marginTop: '3px' }}>

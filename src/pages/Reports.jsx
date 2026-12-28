@@ -14,6 +14,7 @@ import {
   Clock,
 } from 'lucide-react'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 const API_BASE =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/backup'
@@ -23,8 +24,8 @@ const sourceResultOptions = ['Success', 'Failed', 'Running']
 
 function formatReportDate(value, locale = 'en-GB') {
   if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
+  const date = parseApiDate(value)
+  if (!date) return String(value)
 
   return new Intl.DateTimeFormat(locale, {
     timeZone: 'Asia/Bangkok',
@@ -39,8 +40,8 @@ function formatReportDate(value, locale = 'en-GB') {
 
 function getSearchableDate(value, locale) {
   if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value).toLowerCase()
+  const date = parseApiDate(value)
+  if (!date) return String(value).toLowerCase()
 
   return [
     String(value),

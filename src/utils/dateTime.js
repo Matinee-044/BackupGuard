@@ -2,37 +2,30 @@
 const TIME_ZONE = 'Asia/Bangkok'
 
 /**
- * Convert API timestamp to a valid Date.
- * - Timestamp with Z or UTC offset: preserve its timezone.
- * - Timestamp without timezone: interpret as UTC.
+ * Parse API timestamps consistently.
+ * PostgreSQL timestamp values serialized without an offset are UTC in this app.
+ * Date-only values should be handled separately as calendar dates.
  */
-function parseApiDate(value) {
-  if (!value) return null
-
+export function parseApiDate(value) {
+  if (value === null || value === undefined || value === '') return null
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value
   }
 
   const text = String(value).trim()
-
   const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
-
+  const isTimestamp = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text)
   const normalized =
-    !hasTimezone && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(text)
+    isTimestamp && !hasTimezone
       ? `${text.replace(' ', 'T')}Z`
       : text
 
   const date = new Date(normalized)
-
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-/**
- * Format date and time using Thailand timezone.
- */
-export function formatThaiDateTime(value, locale = 'en-GB') {
+export function formatThaiDateTime(value, locale = 'th-TH', options = {}) {
   const date = parseApiDate(value)
-
   if (!date) return '—'
 
   return new Intl.DateTimeFormat(locale, {
@@ -44,15 +37,12 @@ export function formatThaiDateTime(value, locale = 'en-GB') {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    ...options,
   }).format(date)
 }
 
-/**
- * Format time only using Thailand timezone.
- */
-export function formatThaiTime(value, locale = 'en-GB') {
+export function formatThaiTime(value, locale = 'th-TH') {
   const date = parseApiDate(value)
-
   if (!date) return '—'
 
   return new Intl.DateTimeFormat(locale, {
@@ -64,12 +54,29 @@ export function formatThaiTime(value, locale = 'en-GB') {
   }).format(date)
 }
 
-/**
- * Format date only using Thailand timezone.
- */
-export function formatThaiDate(value, locale = 'en-GB') {
-  const date = parseApiDate(value)
+export function formatThaiDate(value, locale = 'th-TH') {
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number)
 
+    const date = new Date(Date.UTC(year, month - 1, day, 12))
+
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day
+    ) {
+      return '—'
+    }
+
+    return new Intl.DateTimeFormat(locale, {
+      timeZone: TIME_ZONE,
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    }).format(date)
+  }
+
+  const date = parseApiDate(value)
   if (!date) return '—'
 
   return new Intl.DateTimeFormat(locale, {

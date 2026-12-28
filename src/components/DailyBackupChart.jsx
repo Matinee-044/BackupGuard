@@ -1,13 +1,18 @@
 import { useMemo, useState } from 'react'
 import { BarChart3, CalendarDays, Cloud, HardDrive, Info } from 'lucide-react'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 import '../daily-dashboard-chart.css'
 
 
 function dateKey(value) {
-  const date = new Date(value)
-  if (!value || Number.isNaN(date.getTime())) return ''
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  const date = value instanceof Date ? value : parseApiDate(value)
+  if (!date) return ''
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(date)
+  const part = (type) => parts.find((item) => item.type === type)?.value || ''
+  return `${part('year')}-${part('month')}-${part('day')}`
 }
 
 function dateLabel(key, locale, options = {}) {
@@ -37,7 +42,7 @@ export default function DailyBackupChart({ records = [], loading = false, error 
       const source = record.sourceId || record.source || 'unknown'
       const key = `${day}:${source}`
       const previous = latest.get(key)
-      if (!previous || new Date(record.startedAt) > new Date(previous.startedAt)) latest.set(key, record)
+      if (!previous || parseApiDate(record.startedAt) > parseApiDate(previous.startedAt)) latest.set(key, record)
     })
 
     const grouped = new Map()

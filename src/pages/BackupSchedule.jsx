@@ -12,24 +12,10 @@ import {
 } from 'lucide-react'
 import { getBackupStatus } from '../services/api'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 const SCHEDULE_API = '/api/backup/schedules'
-// Parse API timestamps consistently. Values without an explicit timezone
-// are treated as UTC; values with Z or an offset keep their stated timezone.
-function parseUtcTimestamp(value) {
-  if (!value) return null
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : value
-  }
 
-  const text = String(value).trim()
-  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text)
-  const normalized = !hasTimezone && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(text)
-    ? `${text.replace(' ', 'T')}Z`
-    : text
-  const parsed = new Date(normalized)
-  return Number.isNaN(parsed.getTime()) ? null : parsed
-}
 
 
 async function scheduleRequest(url = SCHEDULE_API, options = {}) {
@@ -52,8 +38,8 @@ async function scheduleRequest(url = SCHEDULE_API, options = {}) {
 
 function formatTimestamp(value, formatDate) {
   if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '—'
+  const date = parseApiDate(value)
+  if (!date) return '—'
   return formatDate(date, {
     timeZone: 'Asia/Bangkok',
     year: 'numeric', month: 'short', day: 'numeric',
@@ -86,25 +72,50 @@ function BackupSchedule() {
   }, [])
 
   useEffect(() => {
-    let active = true
-    loadSchedules()
-    getBackupStatus()
-      .then((result) => {
-        if (!active) return
-        if (!result.lastSuccessfulScanAt) {
-          setLastDataScan({ status: 'empty' })
-          return
-        }
-        const completedAt = new Date(result.lastSuccessfulScanAt)
-        setLastDataScan(Number.isNaN(completedAt.getTime())
+  let active = true
+
+  scheduleRequest()
+    .then((result) => {
+      if (!active) return
+      setSchedules(Array.isArray(result.data) ? result.data : [])
+    })
+    .catch((loadError) => {
+      if (active) setError(loadError.message)
+    })
+    .finally(() => {
+      if (active) setLoading(false)
+    })
+
+  getBackupStatus()
+    .then((result) => {
+      if (!active) return
+
+      if (!result.lastSuccessfulScanAt) {
+        setLastDataScan({ status: 'empty' })
+        return
+      }
+
+      const completedAt = parseApiDate(result.lastSuccessfulScanAt)
+
+      setLastDataScan(
+        !completedAt
           ? { status: 'empty' }
-          : { status: 'loaded', completedAt })
-      })
-      .catch((scanError) => {
-        if (active) setLastDataScan({ status: 'error', message: scanError.message })
-      })
-    return () => { active = false }
-  }, [loadSchedules])
+          : { status: 'loaded', completedAt }
+      )
+    })
+    .catch((scanError) => {
+      if (active) {
+        setLastDataScan({
+          status: 'error',
+          message: scanError.message,
+        })
+      }
+    })
+
+  return () => {
+    active = false
+  }
+}, [])
 
   const activeCount = useMemo(
     () => schedules.filter((item) => item.status === 'Active').length,

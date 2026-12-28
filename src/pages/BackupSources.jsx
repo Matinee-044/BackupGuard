@@ -247,24 +247,29 @@ export default function BackupSources() {
   async function handleScanSource(source) {
     if (!source.isActive || scanningId !== null) return
 
-    const confirmed = window.confirm(
-      `ต้องการเริ่ม Scan Backup Sources ที่เปิดใช้งานทั้งหมดใช่หรือไม่?\nBackend ปัจจุบันจะสแกนทุก Source ในรอบเดียว ไม่ใช่เฉพาะ ${source.sourceName}`
-    )
-    if (!confirmed) return
+    // sourceCode is the stable Backup Source identifier (e.g. CLOUD, HQ-SHARE).
+    // source.id is the database row ID used by source-management endpoints.
+    const sourceCode = String(source.sourceCode || '').trim()
+    if (!sourceCode) {
+      setNotice(`Scan ไม่สำเร็จ: ไม่พบรหัส Source ของ ${source.sourceName}`)
+      return
+    }
 
     setScanningId(source.id)
     setNotice('')
     try {
-      const result = await scanBackupSource(source.id)
-      const sourceResult = Array.isArray(result.sources) ? result.sources[0] : null
+      const result = await scanBackupSource(sourceCode)
+      const sourceResult = Array.isArray(result.sources)
+        ? result.sources.find((item) => item.sourceId === sourceCode)
+        : null
       const fileCount = Number(sourceResult?.fileCount ?? result.totalFiles ?? 0)
-      const status = sourceResult?.scanStatus || result.scanStatus || 'Unknown'
+      const status = sourceResult?.scanStatus || sourceResult?.status || result.scanStatus || 'Unknown'
       setNotice(
-        `Scan รอบรวมเสร็จแล้ว: ${status}, พบไฟล์รวม ${fileCount} ไฟล์ (Scan ID: ${result.scanId})`
+        `Scan ${source.sourceName} เสร็จแล้ว: ${status}, พบไฟล์ ${fileCount} ไฟล์ (Scan ID: ${result.scanId})`
       )
       setReloadKey((value) => value + 1)
     } catch (err) {
-      setNotice(`Scan ไม่สำเร็จ: ${err.message}`)
+      setNotice(`Scan ${source.sourceName} ไม่สำเร็จ: ${err.message}`)
     } finally {
       setScanningId(null)
     }
@@ -323,7 +328,7 @@ export default function BackupSources() {
                   <span>{['FOUND', 'EMPTY'].includes(source.status) ? <CheckCircle2 size={14}/> : <CircleAlert size={14}/>} {source.isActive ? (['FOUND', 'EMPTY'].includes(source.status) ? (source.lastTestedAt ? 'Connection test passed' : 'Backend scan available') : 'Check source connection') : 'Disabled — excluded from scans'}</span>
                   <div className="source-card-actions">
                     <button type="button" className="source-action-btn source-action-test" onClick={() => handleTest(source)} disabled={testingId === source.id || scanningId === source.id || !source.isActive} title="Test connection"><FlaskConical size={14}/>{testingId === source.id ? 'Testing...' : 'Test'}</button>
-                    <button type="button" className="source-action-btn source-action-scan" onClick={() => handleScanSource(source)} disabled={!source.isActive || scanningId !== null || testingId === source.id} title="Scan all active sources"><RefreshCw size={14} className={scanningId === source.id ? 'spin' : ''}/>{scanningId === source.id ? 'Scanning...' : 'Scan'}</button>
+                    <button type="button" className="source-action-btn source-action-scan" onClick={() => handleScanSource(source)} disabled={!source.isActive || scanningId !== null || testingId === source.id} title={`Scan ${source.sourceName} only`}><RefreshCw size={14} className={scanningId === source.id ? 'spin' : ''}/>{scanningId === source.id ? 'Scanning...' : 'Scan'}</button>
                     <button type="button" className="source-action-btn source-action-configure" onClick={() => openEditModal(source)} aria-label={`Configure ${source.sourceName}`}><Settings2 size={14}/> Configure <ArrowRight size={14}/></button>
                     <button
                       type="button"

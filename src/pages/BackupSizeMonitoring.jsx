@@ -8,6 +8,7 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 const API_BASE =
   import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api/backup'
@@ -371,8 +372,9 @@ export default function BackupSizeMonitoring() {
           <div>
             <h3>Backup Group Checks</h3>
             <p>
-              Changes greater than 20% are flagged. Missing daily history is
-              shown as Insufficient, never Normal.
+              Changes greater than 20% are flagged. Previous compares with the
+              latest earlier successful scan; the 7-day average uses available
+              successful scan days (minimum 3 of 7).
             </p>
           </div>
         </div>
@@ -401,7 +403,7 @@ export default function BackupSizeMonitoring() {
             <option value="all">All scans</option>
             {[...scanOptions]
               .sort((a, b) => {
-                const dateDifference = new Date(b.scannedAt).getTime() - new Date(a.scannedAt).getTime()
+                const dateDifference = (parseApiDate(b.scannedAt)?.getTime() || 0) - (parseApiDate(a.scannedAt)?.getTime() || 0)
                 return dateDifference || Number(b.scanId) - Number(a.scanId)
               })
               .map((scan) => (
@@ -460,12 +462,13 @@ export default function BackupSizeMonitoring() {
                     <strong>{formatBytes(check.currentSizeBytes)}</strong>
                   </div>
                   <div className="size-monitoring-metric">
-                    <span>Previous Day</span>
+                    <span>Previous Successful Scan</span>
                     <strong>{formatBytes(check.previousSizeBytes)}</strong>
                   </div>
                   <div className="size-monitoring-metric">
                     <span>7-Day Average</span>
                     <strong>{formatBytes(check.average7dSizeBytes)}</strong>
+                    <small>{t(`${Number(check.averageSampleDays || 0)}/7 scan days used (minimum 3)`)}</small>
                   </div>
                   <div className="size-monitoring-metric">
                     <span>Change vs Previous</span>
@@ -518,7 +521,7 @@ export default function BackupSizeMonitoring() {
           </span>
           <span>
             <Clock3 size={13} />
-            7-day average requires seven complete prior daily snapshots
+            7-day average requires at least 3 available prior scan days
           </span>
         </div>
       </section>

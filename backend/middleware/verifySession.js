@@ -1,5 +1,5 @@
 
-function verifySession(req, res, next) {
+function verifySession(req, res) {
   const sessionToken = req.cookies?.backupguard_session
 
   if (!sessionToken) {

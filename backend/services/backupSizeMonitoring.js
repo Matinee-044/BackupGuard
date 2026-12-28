@@ -343,18 +343,22 @@ function getPreviousBaseline(dailyResults, sourceId, scanDate, groupKey) {
   const sourceDays = dailyResults.get(String(sourceId))
   if (!sourceDays) return null
 
-  // Previous-day comparison must use the immediately preceding calendar day.
-  // Do not silently fall back to an older scan when that day/group is missing.
-  const previousDate = getDateOffset(scanDate, -1)
-  const previousGroup = sourceDays.get(previousDate)?.groups.get(groupKey)
+  // Use the most recent earlier successful scan day for this source/group.
+  // dailyResults is populated newest-first, so each date holds that day's latest scan.
+  const previousDate = [...sourceDays.keys()]
+    .filter((date) => {
+      const group = sourceDays.get(date)?.groups.get(groupKey)
+      return date < scanDate && group && group.sizeBytes !== null
+    })
+    .sort((a, b) => b.localeCompare(a))[0]
+  if (!previousDate) return null
 
-  if (!previousGroup || previousGroup.sizeBytes === null) return null
-
+  const previousGroup = sourceDays.get(previousDate).groups.get(groupKey)
   return { sizeBytes: previousGroup.sizeBytes, scanDate: previousDate }
 }
 
-// A 7-day average is considered reliable only when all seven preceding calendar days have a valid group sample.
-const MIN_7_DAY_AVERAGE_SAMPLES = 7
+// Require at least three distinct successful scan days within the preceding seven calendar days.
+const MIN_7_DAY_AVERAGE_SAMPLES = 3
 
 function getAverageBaseline(dailyResults, sourceId, scanDate, groupKey) {
   const sourceDays = dailyResults.get(String(sourceId))
@@ -363,10 +367,8 @@ function getAverageBaseline(dailyResults, sourceId, scanDate, groupKey) {
   let sizeSum = 0n
   let sampleCount = 0
 
-  // Use at most one successful scan per calendar day (the latest one,
-  // selected when historicalRows are ordered newest-first). Repeated scans
-  // on the same day never increase the sample. All seven preceding days
-  // must contain a valid group sample for a complete 7-day average.
+  // Use at most one successful scan per calendar day. Repeated scans on
+  // the same day never increase the sample. Missing days are skipped.
   for (let daysAgo = 1; daysAgo <= 7; daysAgo += 1) {
     const date = getDateOffset(scanDate, -daysAgo)
     const dailyGroup = sourceDays.get(date)?.groups.get(groupKey)
@@ -380,7 +382,7 @@ function getAverageBaseline(dailyResults, sourceId, scanDate, groupKey) {
   }
 
   if (sampleCount < MIN_7_DAY_AVERAGE_SAMPLES) {
-    return { sizeSum: null, sampleCount: 0 }
+    return { sizeSum: null, sampleCount }
   }
 
   return { sizeSum, sampleCount }
@@ -407,7 +409,7 @@ function createAlertReason(previousComparison, averageComparison) {
 
   return reasons.join('; ')
 }
-async function recordScanSizeChecksOnce(connection, scanId) {
+async function recordScanSizeChecksOnce(connection, scanId, options = {}) {
   const currentResults = (
     await connection.query(
       `SELECT
@@ -473,7 +475,6 @@ async function recordScanSizeChecksOnce(connection, scanId) {
          AND sr.scan_status = 'Success'
          AND s.completed_at IS NOT NULL
          AND s.id <> $2
-         AND s.started_at >= ($3::date - INTERVAL '7 days')
          AND s.started_at < $3::date
        ORDER BY sr.source_id, s.started_at DESC, sr.id DESC, bf.id ASC`,
       [sourceIds, scanId, currentDate]
@@ -684,6 +685,10 @@ async function recordScanSizeChecksOnce(connection, scanId) {
         )
       }
 
+      if (options.createAlerts === false) {
+        continue
+      }
+
       if (
         !previousComparison.isAbnormal &&
         !averageComparison.isAbnormal
@@ -733,7 +738,7 @@ async function recordScanSizeChecksOnce(connection, scanId) {
 
   return insertedChecks
 }
-function recordScanSizeChecks(connection, scanId) {
+function recordScanSizeChecks(connection, scanId, options = {}) {
   const key = String(scanId)
   const existingProcessing = scanProcessing.get(key)
 
@@ -741,7 +746,7 @@ function recordScanSizeChecks(connection, scanId) {
     return existingProcessing
   }
 
-  const processing = recordScanSizeChecksOnce(connection, scanId)
+  const processing = recordScanSizeChecksOnce(connection, scanId, options)
     .finally(() => scanProcessing.delete(key))
 
   scanProcessing.set(key, processing)
@@ -785,7 +790,8 @@ async function ensureHistoricalSizeChecks(pool) {
       for (const scan of scans) {
         generatedChecks += await recordScanSizeChecks(
           connection,
-          scan.scanId
+          scan.scanId,
+          { createAlerts: false }
         )
       }
 

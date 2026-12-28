@@ -109,7 +109,7 @@ function createMonitoringConnection({
       if (sql.includes('INSERT INTO backup_size_checks')) {
         assert.match(sql, /previous_size_bytes/)
         assert.match(sql, /average_7d_size_bytes/)
-        assert.match(sql, /change_vs_previous_pct/)
+        assert.match(sql, /change_vs_previous_pct/);
         assert.match(sql, /change_vs_avg7_pct/)
         state.checks.push(arguments[1])
         return { rows: [], rowCount: 1 }
@@ -506,7 +506,7 @@ test('compares previous day and seven-day average against separate baselines', a
   assert.equal(state.checks[0][9], 'Warning')
 })
 
-test('missing scan dates make affected comparisons Insufficient instead of zero', async () => {
+test('missing previous calendar day falls back to the latest earlier successful scan', async () => {
   const missingPreviousDate = '2026-12-09'
   const { connection, state } = createMonitoringConnection({
     missingDates: [missingPreviousDate]
@@ -514,30 +514,30 @@ test('missing scan dates make affected comparisons Insufficient instead of zero'
 
   await recordScanSizeChecks(connection, 99003)
 
-  assert.equal(state.checks[0][4], null)
-  assert.equal(state.checks[0][5], null)
-  assert.equal(state.checks[0][6], null)
-  assert.equal(state.checks[0][7], null)
-  assert.equal(state.checks[0][8], 'Insufficient')
-  assert.equal(state.checks[0][9], 'Insufficient')
-  assert.equal(state.alerts.length, 0)
+  assert.equal(state.checks[0][4], '100')
+  assert.equal(state.checks[0][5], '100.00')
+  assert.equal(state.checks[0][6], '21.00')
+  assert.equal(state.checks[0][7], '21.00')
+  assert.equal(state.checks[0][8], 'Warning')
+  assert.equal(state.checks[0][9], 'Warning')
+  assert.equal(state.alerts.length, 1)
 })
 
-test('a successful scan with no file in the group is not used as a zero-byte baseline', async () => {
+test('a successful scan with no file in the group falls back to an earlier valid group sample', async () => {
   const { connection, state } = createMonitoringConnection({
     missingGroupDates: ['2026-12-09']
   })
 
   await recordScanSizeChecks(connection, 99004)
 
-  assert.equal(state.checks[0][4], null)
-  assert.equal(state.checks[0][5], null)
-  assert.equal(state.checks[0][8], 'Insufficient')
-  assert.equal(state.checks[0][9], 'Insufficient')
-  assert.equal(state.alerts.length, 0)
+  assert.equal(state.checks[0][4], '100')
+  assert.equal(state.checks[0][5], '100.00')
+  assert.equal(state.checks[0][8], 'Warning')
+  assert.equal(state.checks[0][9], 'Warning')
+  assert.equal(state.alerts.length, 1)
 })
 
-test('a missing older day makes only the seven-day comparison Insufficient', async () => {
+test('a missing older day is skipped in the available-day average', async () => {
   const { connection, state } = createMonitoringConnection({
     missingDates: ['2026-12-06']
   })
@@ -545,12 +545,25 @@ test('a missing older day makes only the seven-day comparison Insufficient', asy
   await recordScanSizeChecks(connection, 99005)
 
   assert.equal(state.checks[0][4], '100')
-  assert.equal(state.checks[0][5], null)
+  assert.equal(state.checks[0][5], '100.00')
   assert.equal(state.checks[0][6], '21.00')
-  assert.equal(state.checks[0][7], null)
+  assert.equal(state.checks[0][7], '21.00')
+  assert.equal(state.checks[0][8], 'Warning')
+  assert.equal(state.checks[0][9], 'Warning')
+  assert.equal(state.alerts.length, 1)
+})
+
+test('7-day average remains Insufficient when fewer than three scan days are available', async () => {
+  const { connection, state } = createMonitoringConnection({
+    missingDates: ['2026-12-09', '2026-12-08', '2026-12-07', '2026-12-06', '2026-12-05']
+  })
+
+  await recordScanSizeChecks(connection, 99007)
+
+  assert.equal(state.checks[0][4], '100')
+  assert.equal(state.checks[0][5], null)
   assert.equal(state.checks[0][8], 'Warning')
   assert.equal(state.checks[0][9], 'Insufficient')
-  assert.equal(state.alerts.length, 1)
 })
 
 test('a decrease beyond 20 percent persists a single negative-change alert', async () => {

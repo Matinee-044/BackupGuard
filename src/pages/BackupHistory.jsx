@@ -1,20 +1,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Search,
-  History,
-  CheckCircle2,
-  AlertTriangle,
-  Files,
-  Eye,
-  X,
-  CalendarDays,
-  RefreshCw,
-  Clock,
-  ChevronLeft,
-  ChevronRight,
+  Search, History, CheckCircle2, AlertTriangle, Files, Eye, X,
+  CalendarDays, RefreshCw, ChevronLeft, ChevronRight,
 } from 'lucide-react'
 import { useLanguage } from '../i18n/language-context'
+import { parseApiDate } from '../utils/dateTime'
 
 // Backend API
 const API_BASE =
@@ -23,26 +14,7 @@ const API_BASE =
 
 const resultOptions = ['Success', 'Warning', 'Failed', 'Running']
 function parseBackupTimestamp(value) {
-  if (!value) return null
-
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : value
-  }
-
-  if (typeof value === 'string') {
-    const trimmed = value.trim()
-    // PostgreSQL timestamp/timestamp-without-time-zone may be serialized
-    // without an offset. In this application those values represent UTC.
-    const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
-    const normalized = !hasTimezone && /^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}/.test(trimmed)
-      ? `${trimmed.replace(' ', 'T')}Z`
-      : trimmed
-    const parsed = new Date(normalized)
-    return Number.isNaN(parsed.getTime()) ? null : parsed
-  }
-
-  const parsed = new Date(value)
-  return Number.isNaN(parsed.getTime()) ? null : parsed
+  return parseApiDate(value)
 }
 
 function formatBangkokDateTime(value, locale = 'en-GB', options = {}) {
@@ -58,7 +30,7 @@ function formatBangkokDateTime(value, locale = 'en-GB', options = {}) {
   }).format(date)
 }
 
-function formatDateTime(value, formatDate) {
+function formatDateTime(value) {
   return formatBangkokDateTime(value, 'en-GB', {
     second: '2-digit',
   })
@@ -125,7 +97,7 @@ function normalizeRecord(item) {
 }
 
 function BackupHistory() {
-  const { localizeTree, locale, formatDate, formatNumber } = useLanguage()
+  const { localizeTree, locale, formatNumber } = useLanguage()
   const [history, setHistory] = useState([])
   const [registeredSources, setRegisteredSources] = useState([])
   const [search, setSearch] = useState('')
@@ -689,11 +661,11 @@ function BackupHistory() {
                     <div className="history-record-metrics">
                       <div>
                         <span>START TIME</span>
-                        <strong>{formatDateTime(item.startedAt, formatDate)}</strong>
+                        <strong>{formatDateTime(item.startedAt)}</strong>
                       </div>
                       <div>
                         <span>END TIME</span>
-                        <strong>{formatDateTime(item.endedAt, formatDate)}</strong>
+                        <strong>{formatDateTime(item.endedAt)}</strong>
                       </div>
                       <div>
                         <span>DURATION</span>
@@ -816,14 +788,14 @@ function BackupHistory() {
                   <div>
                     <span>Start Time</span>
                     <strong>
-                      {formatDateTime(selectedRecord.startedAt, formatDate)}
+                      {formatDateTime(selectedRecord.startedAt )}
                     </strong>
                   </div>
 
                   <div>
                     <span>End Time</span>
                     <strong>
-                      {formatDateTime(selectedRecord.endedAt, formatDate)}
+                      {formatDateTime(selectedRecord.endedAt)}
                     </strong>
                   </div>
 
@@ -912,7 +884,7 @@ function BackupHistory() {
                           })}{' '}MB
                         </p>
                         <p>
-                          Modified: {formatDateTime(file.modifiedAt, formatDate)}
+                          Modified: {formatDateTime(file.modifiedAt)}
                         </p>
                       </div>
                     ))

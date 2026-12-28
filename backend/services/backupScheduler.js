@@ -81,7 +81,7 @@ async function ensureScheduleTable() {
     await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [SCHEDULER_LOCK_KEY])
 
     const result = await client.query(`
-      SELECT id, day_of_week
+      SELECT id, day_of_week, run_time, next_run_at
       FROM backup_schedules
       ORDER BY id
       FOR UPDATE
@@ -93,16 +93,21 @@ async function ensureScheduleTable() {
       if (!Number.isInteger(day) || day < 0 || day > 6 || existingDays.has(day)) continue
 
       existingDays.add(day)
-      const nextRun = calculateNextRunUtc(day, DAILY_RUN_TIME)
 
-      await client.query(`
-        UPDATE backup_schedules
-        SET run_time = '08:00:00',
-            source = 'All Sources',
-            next_run_at = $1,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = $2
-      `, [nextRun, row.id])
+      // Keep existing due dates intact so missed runs can be caught up after restart.
+      // Only initialize rows that do not have a next_run_at yet.
+      if (!row.next_run_at) {
+        const configuredTime = String(row.run_time || DAILY_RUN_TIME).slice(0, 5)
+        const nextRun = calculateNextRunUtc(day, configuredTime)
+
+        await client.query(`
+          UPDATE backup_schedules
+          SET next_run_at = $1,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = $2
+            AND next_run_at IS NULL
+        `, [nextRun, row.id])
+      }
     }
 
     for (let day = 0; day <= 6; day += 1) {
@@ -154,17 +159,16 @@ async function runDueSchedules(port) {
 
         for (let index = 0; index < dueResult.rows.length; index += 1) {
           const schedule = dueResult.rows[index]
+          const configuredTime = String(schedule.run_time || DAILY_RUN_TIME).slice(0, 5)
           const nextRun = calculateNextRunUtc(
             Number(schedule.day_of_week),
-            DAILY_RUN_TIME
+            configuredTime
           )
 
           await client.query(`
             UPDATE backup_schedules
-            SET run_time = '08:00:00',
-                source = 'All Sources',
-                next_run_at = $1,
-                last_run_at = CURRENT_TIMESTAMP,
+            SET next_run_at = $1,
+                last_run_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
                 last_run_status = $2,
                 last_error = NULL,
                 updated_at = CURRENT_TIMESTAMP
