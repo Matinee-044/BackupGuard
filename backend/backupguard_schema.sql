@@ -231,6 +231,7 @@ CREATE TABLE public.backup_sources (
     is_active boolean DEFAULT true,
     created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     storage_type character varying(20),
+    onedrive_user VARCHAR(255),
     folder_path character varying(1000),
     database_type character varying(30) DEFAULT 'UNKNOWN'::character varying NOT NULL,
     description character varying(500)
