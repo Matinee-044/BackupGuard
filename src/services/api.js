@@ -49,30 +49,21 @@ export async function getBackupSourceConfigurations() {
 }
 
 export async function createBackupSource(payload) {
-  return requestJson(SOURCE_MANAGEMENT_URL, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  return requestJson(SOURCE_MANAGEMENT_URL, { method: 'POST', body: JSON.stringify(payload) })
 }
 
 export async function updateBackupSource(id, payload) {
-  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(payload),
-  })
+  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) })
 }
 
 export async function deleteBackupSource(id) {
-  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  })
+  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export async function testBackupSource(id) {
-  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}/test`, {
-    method: 'POST',
-  })
+  return requestJson(`${SOURCE_MANAGEMENT_URL}/${encodeURIComponent(id)}/test`, { method: 'POST' })
 }
+
 export async function getDashboardSummary() {
   return fetchBackupApi('/dashboard-summary')
 }
@@ -81,19 +72,13 @@ export async function getBackupFiles(sourceId = '') {
   const query = sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : ''
   const url = `/files${query}`
   if (pendingFileRequests.has(url)) return pendingFileRequests.get(url)
-
   const request = fetchBackupApi(url)
   pendingFileRequests.set(url, request)
-  try {
-    return await request
-  } finally {
+  try { return await request } finally {
     if (pendingFileRequests.get(url) === request) pendingFileRequests.delete(url)
   }
 }
 
-
-// Scan only the requested Backup Source. When sourceId is omitted (e.g. by
-// the scheduler), the backend keeps its existing all-active-sources behavior.
 export async function scanBackupSource(sourceId) {
   return fetchBackupApi('/scan', {
     method: 'POST',
@@ -101,7 +86,7 @@ export async function scanBackupSource(sourceId) {
   })
 }
 
-
-export async function getRestoreVerification() {
-  return fetchBackupApi('/restore-verification')
+export async function getRestoreVerification(date = '') {
+  const query = date ? `?date=${encodeURIComponent(date)}` : ''
+  return fetchBackupApi(`/restore-verification${query}`)
 }

@@ -61,3 +61,44 @@
   .daily-chart-hint { width: 100%; margin-left: 0; }
   .daily-chart-detail-row { gap: 7px; }
 }
+
+
+/* Source and date-range controls for Daily Backup Overview */
+.daily-chart-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.daily-chart-source-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #64748b;
+  font-size: 12px;
+}
+.daily-chart-source-filter select {
+  min-height: 36px;
+  max-width: 190px;
+  padding: 0 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #fff;
+  color: #334155;
+  font: inherit;
+}
+@media (max-width: 640px) {
+  .daily-chart-controls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .daily-chart-source-filter {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+  .daily-chart-source-filter select {
+    flex: 1;
+    max-width: none;
+  }
+}

@@ -1905,7 +1905,37 @@ function normalizeRestorePath(value) {
 
 router.get('/restore-verification', async (req, res) => {
   try {
-    // เลือกผล Scan ล่าสุดที่เสร็จสมบูรณ์แยกตาม Source
+    // Collect dates that have a recorded scan result. Some older scan rows
+    // may have a terminal scan_status even when completed_at was not populated.
+    const [dateRows] = await executeRows(`
+      SELECT DISTINCT TO_CHAR(s.started_at::date, 'YYYY-MM-DD') AS "scanDate"
+      FROM backup_scans s
+      INNER JOIN backup_scan_results sr ON sr.scan_id = s.id
+      WHERE s.started_at IS NOT NULL
+      ORDER BY "scanDate" DESC
+    `)
+    const availableDates = dateRows.map((row) => row.scanDate)
+    const requestedDate = String(req.query.date || '').trim()
+    if (requestedDate && !/^\d{4}-\d{2}-\d{2}$/.test(requestedDate)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid date. Use YYYY-MM-DD.'
+      })
+    }
+    const selectedDate = requestedDate || availableDates[0] || null
+
+    if (!selectedDate || !availableDates.includes(selectedDate)) {
+      return res.json({
+        success: true,
+        checkedAt: new Date().toISOString(),
+        selectedDate: selectedDate || '',
+        availableDates,
+        summary: { total: 0, passed: 0, failed: 0, notVerified: 0 },
+        data: []
+      })
+    }
+
+    // Pick the latest saved scan for every source with a saved result on this date.
     const [storedRows] = await executeRows(`
       SELECT
         bs.id AS "sourceDbId",
@@ -1931,20 +1961,22 @@ router.get('/restore-verification', async (req, res) => {
         FROM backup_scan_results sr
         INNER JOIN backup_scans s ON s.id = sr.scan_id
         WHERE sr.source_id = bs.id
-          AND s.completed_at IS NOT NULL
+          AND s.started_at::date = ?::date
         ORDER BY s.started_at DESC, s.id DESC, sr.id DESC
         LIMIT 1
       ) latest ON TRUE
       LEFT JOIN backup_files bf
         ON bf.scan_result_id = latest.scan_result_id
-      WHERE bs.is_active = TRUE
+      WHERE latest.scan_result_id IS NOT NULL
       ORDER BY bs.id, bf.file_name
-    `)
+    `, [selectedDate])
 
     if (!storedRows.length) {
       return res.json({
         success: true,
         checkedAt: new Date().toISOString(),
+        selectedDate,
+        availableDates,
         summary: { total: 0, passed: 0, failed: 0, notVerified: 0 },
         data: []
       })
@@ -2062,10 +2094,10 @@ router.get('/restore-verification', async (req, res) => {
             reason = 'The source file is empty (0 bytes).'
           } else if (liveSize !== file.sizeBytes) {
             status = 'FAILED'
-            reason = `File size differs from the latest scan (${liveSize} bytes currently available).`
+            reason = `File size differs from the saved scan for ${selectedDate} (${liveSize} bytes currently available).`
           } else {
             status = 'VALIDATION_PASSED'
-            reason = 'File is accessible and its size matches the latest saved scan.'
+            reason = `File is accessible and its size matches the saved scan for ${selectedDate}.`
           }
         }
 
@@ -2094,6 +2126,8 @@ router.get('/restore-verification', async (req, res) => {
     return res.json({
       success: true,
       checkedAt: new Date().toISOString(),
+      selectedDate,
+      availableDates,
       summary,
       data
     })

@@ -32,6 +32,7 @@ export default function DailyBackupChart({ records = [], loading = false, error 
   const number = (value) => formatNumber(Number(value || 0))
   const [range, setRange] = useState(14)
   const [selectedDate, setSelectedDate] = useState('')
+  const [selectedSource, setSelectedSource] = useState('ALL')
 
   const dailyData = useMemo(() => {
     // Count only the latest scan for each source on each day, avoiding duplicate totals.
@@ -77,10 +78,30 @@ export default function DailyBackupChart({ records = [], loading = false, error 
     })
   }, [records, range, locale])
 
-  const maxValue = Math.max(1, ...dailyData.map((day) => day.total))
-  const selectedDay = dailyData.find((day) => day.key === selectedDate)
-  const periodTotal = dailyData.reduce((sum, day) => sum + day.total, 0)
-  const daysWithScans = dailyData.filter((day) => day.records.some((record) => record.result === 'Success')).length
+  const visibleDailyData = useMemo(() => dailyData.map((day) => {
+    const values = selectedSource === 'ALL'
+      ? day.values
+      : day.values.filter((item) => item.id === selectedSource)
+    const records = selectedSource === 'ALL'
+      ? day.records
+      : day.records.filter((record) => String(record.sourceId || record.source || 'unknown') === selectedSource)
+    return {
+      ...day,
+      values,
+      records,
+      total: values.reduce((sum, item) => sum + item.count, 0),
+    }
+  }), [dailyData, selectedSource])
+  const maxValue = Math.max(1, ...visibleDailyData.map((day) => day.total))
+  const selectedDay = visibleDailyData.find((day) => day.key === selectedDate)
+  const periodTotal = visibleDailyData.reduce((sum, day) => sum + day.total, 0)
+  const daysWithScans = visibleDailyData.filter((day) => day.records.some((record) => record.result === 'Success')).length
+  const sourceOptions = Array.from(new Map(
+    records.map((record) => {
+      const id = String(record.sourceId || record.source || 'unknown')
+      return [id, { id, label: sourceLabel(record) }]
+    })
+  ).values())
 
   return (
     <section className="dashboard-panel daily-backup-chart">
@@ -89,7 +110,16 @@ export default function DailyBackupChart({ records = [], loading = false, error 
           <div className="daily-chart-title"><span className="daily-chart-icon"><BarChart3 size={19} /></span><h2>{t('Daily Backup Overview')}</h2></div>
           <p>{t('Daily file count from the latest scan of each active source.')}</p>
         </div>
-        <label className="daily-chart-range"><CalendarDays size={15} /><select aria-label={t('Chart date range')} value={range} onChange={(event) => { setRange(Number(event.target.value)); setSelectedDate('') }}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option><option value={30}>{t('Last 30 days')}</option></select></label>
+        <div className="daily-chart-controls">
+          <label className="daily-chart-source-filter">
+            <span>{t('Backup Source')}</span>
+            <select aria-label={t('Filter by backup source')} value={selectedSource} onChange={(event) => { setSelectedSource(event.target.value); setSelectedDate('') }}>
+              <option value="ALL">{t('All backup sources')}</option>
+              {sourceOptions.map((source) => <option key={source.id} value={source.id}>{t(source.label)}</option>)}
+            </select>
+          </label>
+          <label className="daily-chart-range"><CalendarDays size={15} /><select aria-label={t('Chart date range')} value={range} onChange={(event) => { setRange(Number(event.target.value)); setSelectedDate('') }}><option value={7}>{t('Last 7 days')}</option><option value={14}>{t('Last 14 days')}</option><option value={30}>{t('Last 30 days')}</option></select></label>
+        </div>
       </div>
 
       <div className="daily-chart-summary">
@@ -98,9 +128,9 @@ export default function DailyBackupChart({ records = [], loading = false, error 
       </div>
 
       {loading ? <div className="daily-chart-message">{t('Loading daily backup data...')}</div> : error ? <div className="daily-chart-message is-error">{t('Unable to load daily backup data:')} {error}</div> : records.length === 0 ? <div className="daily-chart-message"><Info size={18} /> {t('No scan history is available yet.')}</div> : <>
-        <div className="daily-chart-legend">{Array.from(new Map(records.map((record) => [record.sourceId || record.source, { id: record.sourceId || record.source, label: sourceLabel(record) }])).values()).map((source, index) => <span key={source.id}><i className="legend-dot" style={{ background: SOURCE_COLORS[index % SOURCE_COLORS.length] }} /> {t(source.label)}</span>)}<span className="daily-chart-hint">{t("Select a bar to view that day's details")}</span></div>
+        <div className="daily-chart-legend">{sourceOptions.filter((source) => selectedSource === 'ALL' || source.id === selectedSource).map((source) => { const series = dailyData.flatMap((day) => day.values).find((item) => item.id === source.id); return <span key={source.id}><i className="legend-dot" style={{ background: series?.color || SOURCE_COLORS[0] }} /> {t(source.label)}</span> })}<span className="daily-chart-hint">{t("Select a bar to view that day's details")}</span></div>
         <div className="daily-chart-scroll"><div className="daily-chart-bars" style={{ minWidth: range === 30 ? '760px' : '100%', gridTemplateColumns: `repeat(${range}, minmax(28px, 1fr))` }}>
-          {dailyData.map((day) => {
+          {visibleDailyData.map((day) => {
             const stackedHeight = (day.total / maxValue) * 150
             const selected = selectedDate === day.key
             return <button type="button" key={day.key} className={`daily-chart-column ${selected ? 'is-selected' : ''} ${day.total === 0 ? 'is-empty' : ''}`} onClick={() => setSelectedDate(selected ? '' : day.key)} aria-label={`${dateLabel(day.key, locale)}: ${number(day.total)} ${t('files')}`} title={`${dateLabel(day.key, locale)} · ${number(day.total)} ${t('files')}`}>

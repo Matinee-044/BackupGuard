@@ -443,6 +443,11 @@ function Reports() {
   const sizeMonitoringSummary = summary?.sizeMonitoring || null
   const hasGroupMonitoringData = sizeMonitoringSummary?.hasData === true
 
+  function previewReport() {
+    // Preview and PDF export share the same report template and data.
+    exportPDF({ previewOnly: true })
+  }
+
   function exportExcel() {
     let downloadUrl = ''
     let link
@@ -460,7 +465,7 @@ function Reports() {
       const rows = exportReports.map((report) => [
         getBangkokDateKey(report.date),
         report.source,
-        report.sourceResultStatus === 'Success' ? '✓' : '✗',
+        report.sourceResultStatus === 'Success' ? 'PASS' : 'FAIL',
         report.totalFiles ?? 0,
         report.totalSizeBytes === null || report.totalSizeBytes === undefined
           ? '—'
@@ -468,45 +473,36 @@ function Reports() {
         report.errorMessage || report.sourceResultStatus,
       ])
 
-      const spreadsheetRows = [
-        `<Row>${headers
-          .map((header) =>
-            createExcelCell(header, 'String', 'Header'),
-          )
-          .join('')}</Row>`,
-
-        ...rows.map((row) =>
-          `<Row>${row
-            .map((value) =>
-              createExcelCell(
-                value,
-                typeof value === 'number' ? 'Number' : 'String',
-              ),
-            )
-            .join('')}</Row>`,
-        ),
-      ].join('')
+      // Excel 2003 XML Spreadsheet format. Date is deliberately exported as
+      // text and columns have explicit widths, preventing Excel's #### display.
+      const columns = [105, 190, 125, 190, 175, 220]
+        .map((width) => `<ss:Column ss:Width="${width}"/>`)
+        .join('')
+      const headerRow = `<ss:Row>${headers.map((value) => createExcelCell(value, 'String', 'Header')).join('')}</ss:Row>`
+      const dataRows = rows.map((row) => `<ss:Row>${row.map((value, index) => {
+        const type = index === 3 || index === 4 ? 'Number' : 'String'
+        return createExcelCell(value, type)
+      }).join('')}</ss:Row>`).join('')
 
       const spreadsheet = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<?mso-application progid="Excel.Sheet"?>',
-        '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">',
-        '<Styles><Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#D9E7FF" ss:Pattern="Solid"/></Style></Styles>',
-        '<Worksheet ss:Name="Reports"><Table>',
-        spreadsheetRows,
-        '</Table></Worksheet></Workbook>',
+        '<ss:Workbook xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet" xmlns="urn:schemas-microsoft-com:office:excel">',
+        '<ss:Styles><ss:Style ss:ID="Header"><ss:Font ss:Bold="1"/><ss:Interior ss:Color="#D9E7FF" ss:Pattern="Solid"/></ss:Style></ss:Styles>',
+        '<ss:Worksheet ss:Name="Backup Checklist"><ss:Table ss:ExpandedColumnCount="6">',
+        columns,
+        headerRow,
+        dataRows,
+        '</ss:Table></ss:Worksheet></ss:Workbook>',
       ].join('')
 
-      const blob = new Blob(['\uFEFF', spreadsheet], {
+      const blob = new Blob([spreadsheet], {
         type: 'application/vnd.ms-excel;charset=utf-8',
       })
-
       downloadUrl = URL.createObjectURL(blob)
-
       link = document.createElement('a')
       link.href = downloadUrl
       link.download = 'BackupGuard_Backup_Checklist.xls'
-
       document.body.appendChild(link)
       link.click()
 
@@ -516,21 +512,19 @@ function Reports() {
       })
     } catch (err) {
       console.error('Unable to export Excel report:', err)
-
       setExportFeedback({
         type: 'error',
         message: t('Excel export failed. Please try again.'),
       })
     } finally {
       link?.remove()
-
       if (downloadUrl) {
         window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000)
       }
     }
   }
 
-  function exportPDF() {
+  function exportPDF({ previewOnly = false } = {}) {
     if (exportReports.length === 0) {
       setExportFeedback({ type: 'error', message: 'No records found for the selected date range.' })
       return
@@ -601,12 +595,14 @@ function Reports() {
       <div class="info"><div class="info-card"><label>Report period</label><strong>${safe(rangeLabel)}</strong></div><div class="info-card"><label>Total records</label><strong>${exportReports.length} source records</strong></div><div class="info-card"><label>Verified</label><strong>${exportReports.filter((r) => r.sourceResultStatus === 'Success').length} successful records</strong></div><div class="info-card"><label>Dates covered</label><strong>${checklistDays.length} days</strong></div></div>
       ${daySections}
       <footer><div><strong>Remarks / Note</strong><br/>✓ = VERIFY BACKUP · NO. = NUMBER OF BACKUP FILES · SIZE = TOTAL BACKUP FILE SIZE (GB). These values represent the file count and total size recorded by BackupGuard for each source scan; a dash (—) means the value is not available.</div></footer>
-      </main><script>setTimeout(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready;const imgs=[...document.images];await Promise.all(imgs.map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));window.focus();window.print()}catch(e){window.focus();window.print()}},900);window.addEventListener('afterprint',()=>window.close());</script></body></html>`
+      </main><script>${previewOnly ? '' : "setTimeout(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready;const imgs=[...document.images];await Promise.all(imgs.map(img=>img.decode?img.decode().catch(()=>{}):Promise.resolve()));window.focus();window.print()}catch(e){window.focus();window.print()}},900);window.addEventListener('afterprint',()=>window.close());"}</script></body></html>`
 
     printWindow.document.open()
     printWindow.document.write(html)
     printWindow.document.close()
-    setExportFeedback({ type: 'info', message: 'A formatted checklist has opened. Choose “Save as PDF” in the print dialog.' })
+    setExportFeedback(previewOnly
+      ? { type: 'success', message: 'Report preview opened using the same layout as Export PDF.' }
+      : { type: 'info', message: 'A formatted checklist has opened. Choose “Save as PDF” in the print dialog.' })
   }
 
   return localizeTree(
@@ -1265,6 +1261,16 @@ function Reports() {
             >
               {exportReports.length} records · {checklistDays.length} dates
             </span>
+
+            <button
+              type="button"
+              className="reports-export-button"
+              onClick={previewReport}
+              disabled={loading || !!error || exportReports.length === 0}
+            >
+              <FileText size={17} />
+              View Report
+            </button>
 
             <button
               type="button"

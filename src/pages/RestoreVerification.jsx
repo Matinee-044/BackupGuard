@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  CalendarDays,
   CheckCircle2,
   CircleAlert,
   Clock3,
@@ -35,8 +36,8 @@ function StatusPill({ status, t }) {
   )
 }
 
-async function fetchRestoreVerificationData() {
-  const result = await getRestoreVerification()
+async function fetchRestoreVerificationData(date = '') {
+  const result = await getRestoreVerification(date)
 
   if (result.success !== true || !Array.isArray(result.data)) {
     throw new Error(
@@ -52,6 +53,8 @@ async function fetchRestoreVerificationData() {
       failed: 0,
       notVerified: 0,
     },
+    selectedDate: result.selectedDate || '',
+    availableDates: Array.isArray(result.availableDates) ? result.availableDates : [],
   }
 }
 
@@ -70,21 +73,25 @@ export default function RestoreVerification() {
   const [search, setSearch] = useState('')
   const [source, setSource] = useState('ALL')
   const [status, setStatus] = useState('ALL')
+  const [selectedDate, setSelectedDate] = useState('')
+  const [availableDates, setAvailableDates] = useState([])
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (date = selectedDate) => {
     setLoading(true)
     setError('')
 
     try {
-      const result = await fetchRestoreVerificationData()
+      const result = await fetchRestoreVerificationData(date)
       setData(result.data)
       setSummary(result.summary)
+      setSelectedDate(result.selectedDate)
+      setAvailableDates(result.availableDates)
     } catch (e) {
       setError(e.message || 'Unable to connect to the backend.')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [selectedDate])
 
   useEffect(() => {
     let active = true
@@ -95,6 +102,8 @@ export default function RestoreVerification() {
 
         setData(result.data)
         setSummary(result.summary)
+        setSelectedDate(result.selectedDate)
+        setAvailableDates(result.availableDates)
       })
       .catch((e) => {
         if (active) {
@@ -156,6 +165,56 @@ export default function RestoreVerification() {
         </button>
       </div>
 
+      <section className="rv-date-panel">
+        <div className="rv-date-heading">
+          <div>
+            <h2>Verification date</h2>
+            <p>Choose a date to show only the backup verification results recorded on that day.</p>
+          </div>
+          <CalendarDays size={20} />
+        </div>
+        <div className="rv-date-controls">
+          <label>
+            <span>Choose date</span>
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(event) => {
+                const nextDate = event.target.value
+                if (availableDates.includes(nextDate)) load(nextDate)
+                else setError('No completed scan was recorded on this date.')
+              }}
+              disabled={loading || availableDates.length === 0}
+            />
+          </label>
+          <label>
+            <span>Dates with scan records</span>
+            <select
+              value={selectedDate}
+              onChange={(event) => load(event.target.value)}
+              disabled={loading || availableDates.length === 0}
+            >
+              {availableDates.length === 0
+                ? <option value="">No scan dates available</option>
+                : availableDates.map((date) => <option key={date} value={date}>{date}</option>)}
+            </select>
+          </label>
+          <span className="rv-date-count">{formatNumber(availableDates.length)} recorded dates</span>
+        </div>
+      </section>
+
+      <style>{`
+        .rv-date-panel { background:#fff; border:1px solid #e8edf3; border-radius:14px; padding:18px 20px; margin:18px 0; }
+        .rv-date-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; color:#2563eb; }
+        .rv-date-heading h2 { margin:0; color:#172033; font-size:15px; }
+        .rv-date-heading p { margin:5px 0 0; color:#7b8798; font-size:12px; }
+        .rv-date-controls { display:flex; align-items:end; flex-wrap:wrap; gap:12px; margin-top:16px; }
+        .rv-date-controls label { display:grid; gap:6px; min-width:190px; color:#64748b; font-size:12px; }
+        .rv-date-controls input,.rv-date-controls select { min-height:38px; padding:0 10px; border:1px solid #dce3ec; border-radius:8px; background:#fff; color:#243247; }
+        .rv-date-count { padding-bottom:10px; color:#7b8798; font-size:12px; }
+        @media(max-width:640px) { .rv-date-controls label { flex:1 1 100%; } }
+      `}</style>
+
       <div className="rv-note">
         <ShieldCheck size={19} />
         <span>
@@ -195,7 +254,7 @@ export default function RestoreVerification() {
         <div className="rv-panel-head">
           <div>
             <h2>Backup files</h2>
-            <p>Sorted by latest scan time</p>
+            <p>{selectedDate ? `Verification results for ${selectedDate}` : 'No scan date selected'}</p>
           </div>
 
           <span>
@@ -285,8 +344,7 @@ export default function RestoreVerification() {
 
       <p className="rv-footnote">
         <Clock3 size={14} />
-        Verification reflects the latest data available when this page
-        was opened. Actual restore-test history is not recorded.
+        Verification compares the selected day's saved scan with the currently accessible source. Actual restore-test history is not recorded.
       </p>
     </div>
   )
