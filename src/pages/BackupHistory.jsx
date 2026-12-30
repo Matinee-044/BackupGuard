@@ -650,7 +650,7 @@ function BackupHistory() {
                       <div className="history-record-identity">
                         <span className="history-record-label">SCAN ID</span>
                         <strong className="history-id">{item.id}</strong>
-                        <span className="history-record-source">{item.source}</span>
+                        <span className="history-record-source" style={{ fontSize: '16px', fontWeight: 600 }}>{item.source}</span>
                       </div>
                       <span className={`history-status ${String(item.result).toLowerCase()}`}>
                         <span />
