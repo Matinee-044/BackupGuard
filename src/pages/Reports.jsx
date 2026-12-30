@@ -73,7 +73,7 @@ function escapeXml(value) {
 
 function createExcelCell(value, type = 'String', style = '') {
   const styleAttribute = style ? ` ss:StyleID="${style}"` : ''
-  return `<Cell${styleAttribute}><Data ss:Type="${type}">${escapeXml(value)}</Data></Cell>`
+  return `<ss:Cell${styleAttribute}><ss:Data ss:Type="${type}">${escapeXml(value)}</ss:Data></ss:Cell>`
 }
 
 function normalizeSizeMonitoring(sizeMonitoring) {
